@@ -83,6 +83,51 @@ class TestScannerCLI(unittest.TestCase):
             self.assertNotIn("pqcignore_source", ext_data)
             self.assertEqual({f["file"] for f in ext_data["findings"]}, {"skip.py"})
 
+    def test_utf8_bom_dockerfile_and_pqcignore(self):
+        with tempfile.TemporaryDirectory() as d:
+            # Dockerfile written with a leading UTF-8 BOM (\xef\xbb\xbf)
+            with open(os.path.join(d, "Dockerfile"), "w", encoding="utf-8-sig") as fh:
+                fh.write("FROM node:18-alpine\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            files = {f["file"] for f in findings}
+            self.assertIn("Dockerfile", files, msg="BOM Dockerfile not flagged by old-runtime")
+            self.assertTrue(any(f["file"] == "Dockerfile" and f["rule"] == "old-runtime" for f in findings))
+
+    def test_utf8_bom_pqcignore_suppresses_rule(self):
+        with tempfile.TemporaryDirectory() as d:
+            # .pqcignore written with a leading UTF-8 BOM (\xef\xbb\xbf)
+            with open(os.path.join(d, "ignored.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            with open(os.path.join(d, "keep.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            with open(os.path.join(d, ".pqcignore"), "w", encoding="utf-8-sig") as fh:
+                fh.write("ignored.py # test reason\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            files = {f["file"] for f in json.loads(r.stdout)["findings"]}
+            self.assertIn("keep.py", files)
+            self.assertNotIn("ignored.py", files, msg="BOM .pqcignore rule did not suppress ignored.py")
+
+    def test_non_bom_dockerfile_and_pqcignore_unchanged(self):
+        with tempfile.TemporaryDirectory() as d:
+            # Same inputs as the BOM tests, but without a BOM
+            with open(os.path.join(d, "Dockerfile"), "w", encoding="utf-8") as fh:
+                fh.write("FROM node:18-alpine\n")
+            with open(os.path.join(d, "ignored.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            with open(os.path.join(d, ".pqcignore"), "w", encoding="utf-8") as fh:
+                fh.write("ignored.py # test reason\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            self.assertTrue(any(f["file"] == "Dockerfile" and f["rule"] == "old-runtime" for f in findings))
+            self.assertNotIn("ignored.py", {f["file"] for f in findings})
+
     def test_secret_redaction_in_full_and_json(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "deploy.sh"), "w", encoding="utf-8") as fh:

@@ -141,7 +141,7 @@ def load_gitignore(root: str):
     if not os.path.isfile(gi):
         return patterns
     try:
-        with open(gi, encoding="utf-8", errors="replace") as f:
+        with open(gi, encoding="utf-8-sig", errors="replace") as f:
             for raw in f:
                 line = raw.strip()
                 if not line or line.startswith("#") or line.startswith("!"):
@@ -177,7 +177,7 @@ def load_pqcignore(root: str, ignore_file=None):
     rules = []
     errors = []
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             for lineno, raw in enumerate(f, 1):
                 line = raw.strip()
                 if not line or line.startswith("#"):
@@ -298,7 +298,7 @@ def scan(root, excludes, pqcignore_rules=None, pqcignore_hits=None, long_line_sk
                 if is_binary(head):
                     continue
                 f.seek(0)
-                text = f.read().decode("utf-8", errors="replace")
+                text = f.read().decode("utf-8-sig", errors="replace")
         except OSError:
             continue
         files_scanned += 1
