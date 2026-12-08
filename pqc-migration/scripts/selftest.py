@@ -73,6 +73,10 @@ CASES = [
     ("adv/config.yml", 'alg: "RS256"\n', {"jwt-sig"}, set()),
     ("adv/urls.py", 'u = "https://example.com/#RS256"\n', {"jwt-sig"}, set()),
     ("adv/nginx.conf", 'ssl_protocols TLSv1.2; # legacy\n', {"tls-protocols"}, set()),
+    ("py/pqc_lower.py", "algorithm = 'mlkem768'\nfallback = 'kyber768'\nsigner = 'dilithium'\n",
+     {"pqc-present"}, set()),
+    ("py/no_pqc.py", "algorithm = 'aesgcm'\nfallback = 'chacha20'\n",
+     set(), {"pqc-present"}),
     # ---- negatives: must NOT be flagged ----
     (".gitignore", "ignored_dir/\n*.ignored\n", set(), set()),
     ("ignored_dir/secret.js", "jwt.sign(p, k, { algorithm: 'RS256' });\n", set(), {"jwt-sig"}),

@@ -109,7 +109,7 @@ COMMENT_LINE = re.compile(r"^\s*(?:#|//|/\*|\*|<!--|;)")
 INLINE_COMMENT = re.compile(r"(?:^|\s)(?:#|//).*$")
 DOC_EXTS = (".md", ".rst", ".txt", ".1", ".ronn", ".html", ".adoc")
 
-COMPILED = [(i, c, s, re.compile(p, re.IGNORECASE if i in {"tls-protocols", "old-runtime"} else 0), n, g)
+COMPILED = [(i, c, s, re.compile(p, re.IGNORECASE if i in {"tls-protocols", "old-runtime", "pqc-present"} else 0), n, g)
             for i, c, s, p, n, g in RULES]
 
 
