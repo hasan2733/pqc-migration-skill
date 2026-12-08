@@ -38,7 +38,7 @@ SEV_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "INFO": 3}
 MANIFESTS = ["package.json", "requirements*.txt", "pyproject.toml", "Pipfile",
              "go.mod", "pom.xml", "build.gradle*", "Cargo.toml", "Gemfile",
              "composer.json", "*.csproj", "Directory.Packages.props"]
-DOCKER_FILES = ["Dockerfile*", "docker-compose*.yml", "docker-compose*.yaml"]
+DOCKER_FILES = ["Dockerfile*", "Containerfile*", "docker-compose*.yml", "docker-compose*.yaml"]
 
 # (id, category, severity, regex, note, optional filename globs)
 RULES = [
@@ -230,7 +230,7 @@ def classify_path(rel: str) -> str:
             or base.startswith(("changelog", "readme", "license", "contributing"))
             or base.endswith(DOC_EXTS)):
         return "docs"
-    if (base.startswith(("dockerfile", "docker-compose", "caddyfile", "haproxy"))
+    if (base.startswith(("dockerfile", "containerfile", "docker-compose", "caddyfile", "haproxy"))
             or any(seg in (".github", ".gitlab", "helm", "k8s", "kubernetes", "terraform", "deploy", "infra", "nginx", "envoy") for seg in parts[:-1])
             or base.endswith((".tf", ".tfvars", ".conf", ".hcl"))):
         return "infra"
