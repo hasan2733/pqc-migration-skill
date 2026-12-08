@@ -43,6 +43,14 @@ CASES = [
      {"rsa-keygen", "ecc-keygen"}, set()),
     ("sh/genpkey.ok", 'openssl genpkey -algorithm X448\nopenssl genpkey -algorithm ML-KEM-768\n',
      set(), {"rsa-keygen", "ecc-keygen"}),
+    ("sh/genpkey-lower-rsa.sh", 'openssl genpkey -algorithm rsa -pkeyopt rsa_keygen_bits:2048\n',
+     {"rsa-keygen"}, {"ecc-keygen"}),
+    ("sh/genpkey-lower-ecc.sh", 'openssl genpkey -algorithm ec -pkeyopt ec_paramgen_curve:P-256\n'
+                                'openssl genpkey -algorithm ed25519\n'
+                                'openssl genpkey -algorithm x25519\n',
+     {"ecc-keygen"}, {"rsa-keygen"}),
+    ("sh/genpkey-lower.ok", 'openssl genpkey -algorithm x448\nopenssl genpkey -algorithm ml-kem-768\n',
+     set(), {"rsa-keygen", "ecc-keygen"}),
     ("sh/sign.sh", 'gpg --detach-sign release.tar.gz\ngpg --clearsign notes.txt\ngpg -s file.bin\n',
      {"codesign"}, set()),
     ("sh/verify.sh", 'gpg --verify release.tar.gz.asc\ngpg --status-fd 1 -k\n',
