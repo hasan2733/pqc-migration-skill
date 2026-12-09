@@ -55,7 +55,7 @@ python pqc-migration/scripts/install_commands.py --agent all --dest /path/to/pro
 python pqc-migration/scripts/install_commands.py --agent claude --dest /path/to/project
 ```
 
-Use a project directory for `--dest`. The installer creates it if needed and exits with status 2 if the path points to a file.
+Use a project directory for `--dest`. The installer creates it if needed and exits with status 2 if the path is empty, whitespace-only, or points to a file.
 
 Commands:
 - `/pqc-scan [path]` (`/pqc:scan` in Gemini CLI, `$pqc-migration` in Codex): Audit a repository and deliver a migration plan.
@@ -79,6 +79,8 @@ python pqc-migration/scripts/scan_repo.py /path/to/repo --json
 python pqc-migration/scripts/check_tls.py https://example.com:443
 ```
 
+The scanner's `--json` and `--full` output modes are mutually exclusive. `--max-per-rule N` requires `--full` and a positive `N`; repeat `--exclude GLOB` to skip paths (a leading `./` is accepted). It skips common generated caches (`.pytest_cache`, `.mypy_cache`, `.ruff_cache`) and lockfiles such as `uv.lock`. Old-runtime findings include Node.js 6–20 and Go 1.0–1.23 container image tags.
+
 IPv6 targets must be bracketed, for example `[::1]` or `https://[::1]:443`. Bare IPv6 targets return a usage error with a bracketing hint.
 
 TLS connection/DNS errors, timeouts and other inconclusive probes report `ERROR`; retry after checking the endpoint and network. `NO_TLS13` requires an explicit OpenSSL protocol-version rejection from the default TLS 1.3 probe. Both outcomes retain a nonzero CLI exit status.
@@ -87,14 +89,14 @@ TLS connection/DNS errors, timeouts and other inconclusive probes report `ERROR`
 
 ## Agent Support
 
-Antigravity `/pqc-migration` has been live-tested in the global picker; other CLI slash commands and agent configurations remain **docs-verified, not live-tested**:
+Antigravity (`/pqc-migration`, `/pqc-scan`, `/pqc-tls`, `/pqc-expand`) has been live-tested end-to-end on Windows; other CLI slash commands and agent configurations remain **docs-verified, not live-tested**:
 
 | Agent | Format & Project Path | Docs-Verified | Live-Tested | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **Claude Code** | `.claude/commands/*.md` | Yes (`code.claude.com`) | No | `disable-model-invocation: true` in `commands/claude/*.md` |
 | **Codex CLI** | `.codex/skills/pqc-migration/` | Yes (Codex docs) | No | `allow_implicit_invocation: false` in `agents/openai.yaml` |
 | **Gemini CLI** | `.gemini/commands/pqc/*.toml` | Yes (`geminicli.com`) | No | Never installs into `.gemini/skills/` |
-| **Antigravity** | `.agents/skills/pqc-migration/` / `~/.gemini/config/skills/pqc-migration/` | Yes (`agy-customizations` / `migrate-workflows`) | Yes (`/pqc-migration`) | Full skill install (`SKILL.md`, `references/`, `scripts/`) |
+| **Antigravity** | `.agents/skills/pqc-migration/` / `~/.gemini/config/skills/pqc-migration/` | Yes (`agy-customizations` / `migrate-workflows`) | Yes (end-to-end) | Full skill install (`SKILL.md`, `references/`, `scripts/`); `/pqc-scan`, `/pqc-tls`, `/pqc-expand` live-tested |
 | **Cursor** | `.cursor/commands/*.md` | Yes (Cursor docs) | No | Command files only |
 | **GitHub Copilot** | `.github/prompts/*.prompt.md` | Project path yes | No | Global IDE profile path unverified |
 | **Windsurf** | `.windsurf/workflows/*.md` | Project path yes | No | Global path unverified |

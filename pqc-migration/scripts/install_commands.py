@@ -171,6 +171,9 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print actions without writing files")
     ap.add_argument("--force", action="store_true", help="overwrite existing command files")
     args = ap.parse_args()
+    if not args.use_global and not args.dest.strip():
+        print("error: --dest must not be empty", file=sys.stderr)
+        return 2
     if not args.use_global and os.path.exists(args.dest) and not os.path.isdir(args.dest):
         print(f"error: {args.dest} is not a directory", file=sys.stderr)
         return 2

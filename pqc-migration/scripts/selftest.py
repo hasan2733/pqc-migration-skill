@@ -58,7 +58,9 @@ CASES = [
     ("deploy/old.conf", 'ssl_protocols TLSv1.2;\n', {"tls-protocols"}, set()),
     ("infra/lb.tf", 'ssl_policy = "ELBSecurityPolicy-2016-08"\n', {"tls-policy"}, set()),
     ("infra/Dockerfile", 'FROM python:3.11.6-slim\n', {"old-runtime"}, set()),
+    ("infra/Dockerfile.node8", 'FROM node:8-alpine\n', {"old-runtime"}, set()),
     ("infra/Dockerfile.ok", 'FROM node:24-alpine\n', set(), {"old-runtime"}),
+    ("infra/Dockerfile.go19", 'FROM golang:1.9-alpine\n', {"old-runtime"}, set()),
     ("infra/Dockerfile.go", 'FROM golang:1.23-alpine\n', {"old-runtime"}, set()),
     ("infra/Dockerfile.go24", 'FROM golang:1.24-alpine\n', set(), {"old-runtime"}),
     ("k8s/ingress.yaml", '  nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.2"\n', {"tls-protocols"}, set()),
@@ -173,6 +175,35 @@ def main():
               "SUPERSECRET" not in scan_repo.render_markdown(findings, scanned, 50) and
               "SUPERSECRET" not in summary)
         check("node_modules skipped", not any("node_modules" in f["file"] for f in findings))
+
+    # ---- tooling caches and uv.lock skipped ----
+    with tempfile.TemporaryDirectory() as cache_td:
+        trigger = (
+            "from cryptography.hazmat.primitives.asymmetric import rsa\n"
+            "rsa.generate_private_key(65537, 2048)\n"
+        )
+        for rel in (
+            os.path.join(".pytest_cache", "cached.py"),
+            os.path.join(".mypy_cache", "cached.py"),
+            os.path.join(".ruff_cache", "cached.py"),
+            "uv.lock",
+            os.path.join("src", "app.py"),
+        ):
+            path = os.path.join(cache_td, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(trigger)
+        cache_findings, _ = scan_repo.scan(cache_td, [])
+        cache_files = [f["file"].replace("\\", "/") for f in cache_findings]
+        check(
+            "tooling caches (.pytest_cache, .mypy_cache, .ruff_cache) and uv.lock skipped",
+            not any(
+                skip in fp
+                for fp in cache_files
+                for skip in (".pytest_cache", ".mypy_cache", ".ruff_cache", "uv.lock")
+            ) and any(fp == "src/app.py" for fp in cache_files),
+            str(cache_files),
+        )
 
     # ---- symlink outside scan root check ----
     with tempfile.TemporaryDirectory() as outer_td:
