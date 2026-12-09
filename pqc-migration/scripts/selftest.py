@@ -9,8 +9,8 @@ handles both old and new OpenSSL formats. Exits 0 if everything passes.
 """
 import json
 import os
-import socket
-import subprocess
+import socket  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+import subprocess  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
 import sys
 import tempfile
 import time
@@ -37,10 +37,32 @@ CASES = [
     ("js/jwt.js", "jwt.sign(p, k, { algorithm: 'ES256' });\njwt.sign(p, k, { algorithm: 'RS256' });\n",
      {"jwt-sig"}, set()),
     ("sh/gen.sh", 'ssh-keygen -t ed25519\nopenssl genrsa -out k.pem 2048\n', {"ecc-keygen", "rsa-keygen"}, set()),
+    ("sh/genpkey.sh", 'openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048\n'
+                      'openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256\n'
+                      'openssl genpkey -algorithm ED25519\n',
+     {"rsa-keygen", "ecc-keygen"}, set()),
+    ("sh/genpkey.ok", 'openssl genpkey -algorithm X448\nopenssl genpkey -algorithm ML-KEM-768\n',
+     set(), {"rsa-keygen", "ecc-keygen"}),
+    ("sh/genpkey-lower-rsa.sh", 'openssl genpkey -algorithm rsa -pkeyopt rsa_keygen_bits:2048\n',
+     {"rsa-keygen"}, {"ecc-keygen"}),
+    ("sh/genpkey-lower-ecc.sh", 'openssl genpkey -algorithm ec -pkeyopt ec_paramgen_curve:P-256\n'
+                                'openssl genpkey -algorithm ed25519\n'
+                                'openssl genpkey -algorithm x25519\n',
+     {"ecc-keygen"}, {"rsa-keygen"}),
+    ("sh/genpkey-lower.ok", 'openssl genpkey -algorithm x448\nopenssl genpkey -algorithm ml-kem-768\n',
+     set(), {"rsa-keygen", "ecc-keygen"}),
+    ("sh/sign.sh", 'gpg --detach-sign release.tar.gz\ngpg --clearsign notes.txt\ngpg -s file.bin\n',
+     {"codesign"}, set()),
+    ("sh/verify.sh", 'gpg --verify release.tar.gz.asc\ngpg --status-fd 1 -k\n',
+     set(), {"codesign"}),
     ("deploy/old.conf", 'ssl_protocols TLSv1.2;\n', {"tls-protocols"}, set()),
     ("infra/lb.tf", 'ssl_policy = "ELBSecurityPolicy-2016-08"\n', {"tls-policy"}, set()),
     ("infra/Dockerfile", 'FROM python:3.11.6-slim\n', {"old-runtime"}, set()),
+    ("infra/Dockerfile.node8", 'FROM node:8-alpine\n', {"old-runtime"}, set()),
     ("infra/Dockerfile.ok", 'FROM node:24-alpine\n', set(), {"old-runtime"}),
+    ("infra/Dockerfile.go19", 'FROM golang:1.9-alpine\n', {"old-runtime"}, set()),
+    ("infra/Dockerfile.go", 'FROM golang:1.23-alpine\n', {"old-runtime"}, set()),
+    ("infra/Dockerfile.go24", 'FROM golang:1.24-alpine\n', set(), {"old-runtime"}),
     ("k8s/ingress.yaml", '  nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.2"\n', {"tls-protocols"}, set()),
     ("infra/Caddyfile", 'protocols tls1.2\n', {"tls-protocols"}, set()),
     ("infra/haproxy.cfg", 'ssl-default-bind-options ssl-min-ver TLSv1.2\ncurves X25519:P-256\n',
@@ -62,6 +84,8 @@ CASES = [
     ("docs/ssh-config.txt", 'Host example\n  IdentityFile ~/.ssh/id_ed25519\n  # ssh-ed25519 is a key type\n',
      set(), {"key-files"}),
     ("requirements.txt", 'cryptography==42.0.0\n', {"crypto-libs"}, set()),
+    ("Pipfile", 'cryptography = "==42.0.0"\n', {"crypto-libs"}, set()),
+    ("Directory.Packages.props", '<PackageVersion Include="jose-jwt" Version="4.1.0" />\n', {"crypto-libs"}, set()),
     ("pyproject.toml", 'dependencies = [\n  "jwcrypto >= 1.5.0",\n]\n', {"crypto-libs"}, set()),
     ("go/pgp.go", 'openpgp.Encrypt(w, entities, nil, nil, nil)\n', {"pgp-encrypt"}, set()),
     ("adv/csp.tf", 'routing_http_response_content_security_policy_header_value = null\n', set(), {"tls-policy"}),
@@ -152,6 +176,35 @@ def main():
               "SUPERSECRET" not in summary)
         check("node_modules skipped", not any("node_modules" in f["file"] for f in findings))
 
+    # ---- tooling caches and uv.lock skipped ----
+    with tempfile.TemporaryDirectory() as cache_td:
+        trigger = (
+            "from cryptography.hazmat.primitives.asymmetric import rsa\n"
+            "rsa.generate_private_key(65537, 2048)\n"
+        )
+        for rel in (
+            os.path.join(".pytest_cache", "cached.py"),
+            os.path.join(".mypy_cache", "cached.py"),
+            os.path.join(".ruff_cache", "cached.py"),
+            "uv.lock",
+            os.path.join("src", "app.py"),
+        ):
+            path = os.path.join(cache_td, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(trigger)
+        cache_findings, _ = scan_repo.scan(cache_td, [])
+        cache_files = [f["file"].replace("\\", "/") for f in cache_findings]
+        check(
+            "tooling caches (.pytest_cache, .mypy_cache, .ruff_cache) and uv.lock skipped",
+            not any(
+                skip in fp
+                for fp in cache_files
+                for skip in (".pytest_cache", ".mypy_cache", ".ruff_cache", "uv.lock")
+            ) and any(fp == "src/app.py" for fp in cache_files),
+            str(cache_files),
+        )
+
     # ---- symlink outside scan root check ----
     with tempfile.TemporaryDirectory() as outer_td:
         outside_file = os.path.join(outer_td, "outside_secret.py")
@@ -229,7 +282,7 @@ def main():
         check(f"TLS target parser: bracket hint for {bare_ipv6}",
               "IPv6" in ipv6_error and "[::1]" in ipv6_error, ipv6_error)
 
-    cli = subprocess.run(
+    cli = subprocess.run(  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
         [sys.executable, os.path.join(HERE, "check_tls.py"), "::1"],
         capture_output=True, text=True, timeout=10,
     )
@@ -247,14 +300,14 @@ def main():
     check("TLS target parser: rejects leading-dash, whitespace, and control chars in host", bad_host_chars_ok)
 
     # ---- Task 2: ERROR verdict when openssl is missing from PATH ----
-    old_path = os.environ.get("PATH", "")
+    old_path = os.environ.get("PATH", "")  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
     try:
-        os.environ["PATH"] = ""
+        os.environ["PATH"] = ""  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
         err_res = check_tls.check("example.com", 443)
         check("check_tls: ERROR verdict when openssl missing from PATH",
               err_res.get("verdict") == "ERROR", f"got {err_res}")
     finally:
-        os.environ["PATH"] = old_path
+        os.environ["PATH"] = old_path  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
 
     # ---- Issue #37: process/transport errors do not prove TLS 1.3 rejection ----
     version_alert = ("00D342F001000000:error:0A00042E:SSL routines:ssl3_read_bytes:"
@@ -292,6 +345,7 @@ def main():
 
     for label, version, responses, expected in [
         ("PQ success", (3, 5, 0), [(0, SAMPLE_NEW)], "PQ_KEY_EXCHANGE_OK"),
+        ("PQ fallback success", (3, 5, 0), [(1, "unexpected eof while reading"), (0, SAMPLE_NEW)], "PQ_KEY_EXCHANGE_OK"),
         ("classical fallback", (3, 5, 0), [(1, "PQ group rejected"), (0, SAMPLE_OLD)], "CLASSICAL_ONLY"),
         ("older client success", (3, 0, 0), [(0, SAMPLE_OLD)], "UNTESTABLE_LOCALLY"),
         ("negotiated despite nonzero status", (3, 0, 0), [(1, SAMPLE_OLD)], "UNTESTABLE_LOCALLY"),
@@ -301,10 +355,10 @@ def main():
 
     if check_tls.shutil.which("openssl"):
         # Reserve a port without listening, avoiding a race with another listener.
-        with socket.socket() as closed_port:
+        with socket.socket() as closed_port:  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
             closed_port.bind(("127.0.0.1", 0))
             port = closed_port.getsockname()[1]
-            proc = subprocess.run(
+            proc = subprocess.run(  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
                 [sys.executable, os.path.join(HERE, "check_tls.py"), f"127.0.0.1:{port}", "--json"],
                 capture_output=True, text=True, timeout=45)
             result = json.loads(proc.stdout)
@@ -318,7 +372,7 @@ def main():
     if ver is not None and ver >= (3, 5, 0):
         with tempfile.TemporaryDirectory() as td:
             cert, key = os.path.join(td, "c.pem"), os.path.join(td, "k.pem")
-            subprocess.run(
+            subprocess.run(  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
                 ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                  "-keyout", key, "-out", cert, "-days", "1", "-nodes", "-subj", "/CN=localhost"],
                 check=True, capture_output=True,
@@ -331,9 +385,9 @@ def main():
             ]
             for label, port, flags, expected_groups in srv_cases:
                 expected_verdict = label.split()[0]
-                srv = subprocess.Popen(
+                srv = subprocess.Popen(  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
                     ["openssl", "s_server", "-accept", str(port), "-cert", cert, "-key", key, "-www"] + flags,
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
                 )
                 time.sleep(0.4)
                 try:
@@ -352,48 +406,87 @@ def main():
     # ---- Task 1: slash commands & install_commands.py checks ----
     skill_dir = os.path.dirname(HERE)
     cmd_root = os.path.join(skill_dir, "commands")
-    cmd_files = []
-    for dp, _, fns in os.walk(cmd_root):
-        for fn in fns:
-            if fn.endswith((".md", ".toml")):
-                cmd_files.append(os.path.join(dp, fn))
-    all_ref_ok = bool(cmd_files)
-    for cf in cmd_files:
-        txt = open(cf, encoding="utf-8").read()
-        if "SKILL.md" not in txt or not (
-            "scripts/scan_repo.py" in txt or "scripts/check_tls.py" in txt or "expand" in os.path.basename(cf)
-        ):
-            all_ref_ok = False
-    check("command files reference SKILL.md and target script", all_ref_ok, f"count={len(cmd_files)}")
-
+    has_commands = os.path.isdir(cmd_root)
     blocks = ["VERDICT", "DO NOW", "PLAN LATER", "KEEP FLEXIBLE", "SKIPPED", "VERIFY", "NOT CHECKED"]
-    expand_files = [cf for cf in cmd_files if "expand" in os.path.basename(cf)]
-    expand_ok = len(expand_files) == 9
-    for ef in expand_files:
-        txt = open(ef, encoding="utf-8").read()
-        if not all(b in txt for b in blocks):
-            expand_ok = False
-    check("expand commands list all 7 report blocks consistently", expand_ok, f"files={len(expand_files)}")
 
-    skill_md_txt = open(os.path.join(skill_dir, "SKILL.md"), encoding="utf-8").read()
-    openai_yaml_txt = open(os.path.join(skill_dir, "agents", "openai.yaml"), encoding="utf-8").read()
-    manual_ok = (
-        "disable-model-invocation: true" in skill_md_txt
-        and "allow_implicit_invocation: false" in openai_yaml_txt
-    )
-    check("skill-folder variants enforce manual-only invocation", manual_ok)
+    if has_commands:
+        cmd_files = []
+        for dp, _, fns in os.walk(cmd_root):
+            for fn in fns:
+                if fn.endswith((".md", ".toml")):
+                    cmd_files.append(os.path.join(dp, fn))
+        all_ref_ok = bool(cmd_files)
+        for cf in cmd_files:
+            txt = open(cf, encoding="utf-8").read()
+            if "SKILL.md" not in txt or not (
+                "scripts/scan_repo.py" in txt or "scripts/check_tls.py" in txt or "expand" in os.path.basename(cf)
+            ):
+                all_ref_ok = False
+        check("command files reference SKILL.md and target script", all_ref_ok, f"count={len(cmd_files)}")
+
+        expand_files = [cf for cf in cmd_files if "expand" in os.path.basename(cf)]
+        expand_ok = len(expand_files) == 9
+        for ef in expand_files:
+            txt = open(ef, encoding="utf-8").read()
+            if not all(b in txt for b in blocks):
+                expand_ok = False
+        check("expand commands list all 7 report blocks consistently", expand_ok, f"files={len(expand_files)}")
+    else:
+        print("SKIP slash command file checks (commands/ not present in installed skill folder)")
+
+    openai_yaml_path = os.path.join(skill_dir, "agents", "openai.yaml")
+    claude_cmd_path = os.path.join(skill_dir, "commands", "claude", "pqc-scan.md")
+    if os.path.isfile(openai_yaml_path) and os.path.isfile(claude_cmd_path):
+        openai_yaml_txt = open(openai_yaml_path, encoding="utf-8").read()
+        claude_cmd_txt = open(claude_cmd_path, encoding="utf-8").read()
+        manual_ok = (
+            "allow_implicit_invocation: false" in openai_yaml_txt
+            and "argument-hint:" in claude_cmd_txt
+        )
+        check("agent-specific manual/hint options remain in openai.yaml and Claude commands", manual_ok)
+    elif has_commands:
+        check("agent-specific manual/hint options remain in openai.yaml and Claude commands", False,
+              "missing agents/openai.yaml or commands/claude/pqc-scan.md")
+    else:
+        print("SKIP agent-specific manual/hint options check (agents/openai.yaml and commands/ not present in installed skill folder)")
 
     inst_script = os.path.join(HERE, "install_commands.py")
     with tempfile.TemporaryDirectory() as tmpdest:
-        res = subprocess.run(
-            [sys.executable, inst_script, "--agent", "all", "--dest", tmpdest, "--dry-run"],
+        dest_file = os.path.join(tmpdest, "project.txt")
+        with open(dest_file, "w", encoding="utf-8") as f:
+            f.write("existing file")
+        invalid = subprocess.run(  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+            [sys.executable, inst_script, "--agent", "claude", "--dest", dest_file],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        check("installer rejects a file as the project directory",
+              invalid.returncode == 2 and invalid.stderr.strip() == f"error: {dest_file} is not a directory",
+              invalid.stdout + invalid.stderr)
+
+        if has_commands:
+            res = subprocess.run(  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                [sys.executable, inst_script, "--agent", "all", "--dest", tmpdest, "--dry-run"],
+                capture_output=True, text=True,
+            )
+            expected_dirs = [".claude", ".codex", ".gemini", ".agents", ".cursor", ".github", ".windsurf", ".clinerules", ".roo", ".opencode"]
+            dry_ok = res.returncode == 0 and all(d in res.stdout for d in expected_dirs)
+            check("install_commands.py --dry-run works for all 10 agents", dry_ok, res.stdout + res.stderr)
+        else:
+            print("SKIP install_commands.py --dry-run all-agents check (commands/ not present in installed skill folder)")
+
+        agy_res = subprocess.run(  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+            [sys.executable, inst_script, "--agent", "antigravity", "--dest", tmpdest],
             capture_output=True, text=True,
         )
-        expected_dirs = [".claude", ".codex", ".gemini", ".agent", ".cursor", ".github", ".windsurf", ".clinerules", ".roo", ".opencode"]
-        dry_ok = res.returncode == 0 and all(d in res.stdout for d in expected_dirs)
-        check("install_commands.py --dry-run works for all 10 agents", dry_ok, res.stdout + res.stderr)
+        agy_ok = (
+            agy_res.returncode == 0
+            and os.path.isfile(os.path.join(tmpdest, ".agents", "skills", "pqc-migration", "SKILL.md"))
+            and os.path.isfile(os.path.join(tmpdest, ".agents", "skills", "pqc-migration", "scripts", "scan_repo.py"))
+            and os.path.isfile(os.path.join(tmpdest, ".agents", "skills", "pqc-migration", "references", "lang", "go.md"))
+        )
+        check("install_commands.py --agent antigravity installs full skill bundle to .agents/skills/pqc-migration", agy_ok, agy_res.stdout)
 
-        codex_res = subprocess.run(
+        codex_res = subprocess.run(  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
             [sys.executable, inst_script, "--agent", "codex", "--dest", tmpdest, "--dry-run"],
             capture_output=True, text=True,
         )
@@ -403,25 +496,28 @@ def main():
         )
         check("install_commands.py --agent codex --dry-run includes references/lang/go.md", codex_lang_ok, codex_res.stdout)
 
-        g_res = subprocess.run(
-            [sys.executable, inst_script, "--agent", "gemini", "--dest", tmpdest],
-            capture_output=True, text=True,
-        )
-        no_gemini_skill = (
-            g_res.returncode == 0
-            and ".gemini/skills" not in g_res.stdout.replace("\\", "/")
-            and not os.path.exists(os.path.join(tmpdest, ".gemini", "skills"))
-            and os.path.isfile(os.path.join(tmpdest, ".gemini", "commands", "pqc", "scan.toml"))
-        )
-        check("install_commands.py never installs skill folder into .gemini/skills", no_gemini_skill, g_res.stdout)
+        if has_commands:
+            g_res = subprocess.run(  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                [sys.executable, inst_script, "--agent", "gemini", "--dest", tmpdest],
+                capture_output=True, text=True,
+            )
+            no_gemini_skill = (
+                g_res.returncode == 0
+                and ".gemini/skills" not in g_res.stdout.replace("\\", "/")
+                and not os.path.exists(os.path.join(tmpdest, ".gemini", "skills"))
+                and os.path.isfile(os.path.join(tmpdest, ".gemini", "commands", "pqc", "scan.toml"))
+            )
+            check("install_commands.py never installs skill folder into .gemini/skills", no_gemini_skill, g_res.stdout)
 
-        # ---- Issue #11: command-only installs remind about pqc-migration/ skill folder ----
-        cmd_only_note_ok = (
-            "pqc-migration/" in g_res.stdout
-            and "SKILL.md" in g_res.stdout
-            and "command-only" not in codex_res.stdout
-        )
-        check("install_commands.py reminds non-skill-mode agents about pqc-migration/ prerequisite", cmd_only_note_ok, g_res.stdout)
+            # ---- Issue #11: command-only installs remind about pqc-migration/ skill folder ----
+            cmd_only_note_ok = (
+                "pqc-migration/" in g_res.stdout
+                and "SKILL.md" in g_res.stdout
+                and "command-only" not in codex_res.stdout
+            )
+            check("install_commands.py reminds non-skill-mode agents about pqc-migration/ prerequisite", cmd_only_note_ok, g_res.stdout)
+        else:
+            print("SKIP install_commands.py gemini and command-only reminder checks (commands/ not present in installed skill folder)")
 
         agent_setup_txt = open(os.path.join(skill_dir, "references", "agent-setup.md"), encoding="utf-8").read()
         check("agent-setup.md documents command-only pqc-migration/ skill-folder prerequisite",
@@ -469,7 +565,37 @@ def main():
     has_report_file = ("pqc-report-full.md" in skill_text and "findings in pqc-report-full.md" in skill_text)
     check("SKILL.md specifies pqc-report-full.md and summary line", has_report_file)
     check("SKILL.md forbids guessing unverified version support",
-          "Don't guess version support" in skill_text and "(verify)" in skill_text)
+          "Don't guess version support" in skill_text and "(verify)" in skill_text and "6 months" in skill_text)
+    check("SKILL.md has safety rules, Gotchas, --help note, and DO NOW grouping",
+          "Never edit project files unless asked" in skill_text
+          and "single allowed" in skill_text
+          and "outside the repo" in skill_text
+          and ".gitignore" in skill_text
+          and "Never probe a host the user did not name" in skill_text
+          and "## Gotchas" in skill_text
+          and "--help" in skill_text
+          and "group related files on one line instead of dropping urgent categories" in skill_text)
+
+    import re as _re_fm
+    fm_block = skill_text.split("---\n", 2)[1] if "---\n" in skill_text else skill_text.split("---\r\n", 2)[1]
+    fm_map = {}
+    for ln in fm_block.splitlines():
+        if ":" in ln and not ln.startswith(" "):
+            k, v = ln.split(":", 1)
+            fm_map[k.strip()] = v.strip()
+    allowed_spec_keys = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+    fm_name = fm_map.get("name", "")
+    fm_desc = fm_map.get("description", "")
+    spec_ok = (
+        set(fm_map.keys()) <= allowed_spec_keys
+        and fm_name == "pqc-migration"
+        and bool(_re_fm.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", fm_name))
+        and 1 <= len(fm_desc) <= 1024
+        and "<" not in fm_desc and ">" not in fm_desc
+        and "disable-model-invocation" not in fm_map
+        and "argument-hint" not in fm_map
+    )
+    check("SKILL.md frontmatter passes Agent Skills spec validation", spec_ok, str(fm_map.keys()))
 
     claude_ai_pkg = os.path.join(os.path.dirname(skill_root), "pqc-migration-claude-ai.skill")
     allowed_ai_keys = {"name", "description", "license", "allowed-tools", "metadata", "compatibility"}
@@ -507,7 +633,7 @@ def main():
             f.write("from cryptography.hazmat.primitives.asymmetric import rsa\nrsa.generate_private_key(public_exponent=65537, key_size=2048)\n")
         with open(ig_path, "w", encoding="utf-8") as f:
             f.write("# comment line\nsuppressed.py # decommissioned 2026-Q3\n*_test.go # unit tests\nlegacy/ # legacy dir\n")
-        p_ok = subprocess.run([sys.executable, scan_script, ig_dir, "--json"], capture_output=True, text=True)
+        p_ok = subprocess.run([sys.executable, scan_script, ig_dir, "--json"], capture_output=True, text=True)  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
         d_ok = json.loads(p_ok.stdout) if p_ok.returncode == 0 else {}
         files_found = {x["file"] for x in d_ok.get("findings", [])}
         applied = d_ok.get("pqcignore_applied", [])
@@ -523,7 +649,7 @@ def main():
             and any(a["pattern"] == "suppressed.py" and "decommissioned 2026-Q3" in a["reason"] for a in applied),
             f"rc={p_ok.returncode} files={files_found} applied={applied}",
         )
-        p_def = subprocess.run([sys.executable, scan_script, ig_dir], capture_output=True, text=True)
+        p_def = subprocess.run([sys.executable, scan_script, ig_dir], capture_output=True, text=True)  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
         check(
             "Default summary prints suppressed count, reasons, and repo-local note",
             p_def.returncode == 0
@@ -535,13 +661,13 @@ def main():
         # 2. Missing '# <reason>' must fail with rc=2
         with open(ig_path, "w", encoding="utf-8") as f:
             f.write("suppressed.py\n")
-        p_nohash = subprocess.run([sys.executable, scan_script, ig_dir, "--json"], capture_output=True, text=True)
+        p_nohash = subprocess.run([sys.executable, scan_script, ig_dir, "--json"], capture_output=True, text=True)  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
         check(".pqcignore without '# <reason>' fails (rc=2)", p_nohash.returncode == 2 and "missing required" in p_nohash.stderr, f"rc={p_nohash.returncode}")
 
         # 3. Empty reason after '#' must fail with rc=2
         with open(ig_path, "w", encoding="utf-8") as f:
             f.write("suppressed.py #   \n")
-        p_empty = subprocess.run([sys.executable, scan_script, ig_dir, "--json"], capture_output=True, text=True)
+        p_empty = subprocess.run([sys.executable, scan_script, ig_dir, "--json"], capture_output=True, text=True)  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
         check(".pqcignore with empty reason after '#' fails (rc=2)", p_empty.returncode == 2 and "empty reason" in p_empty.stderr, f"rc={p_empty.returncode}")
 
     # ---- Stage 3b: per-language reference files ----
@@ -559,10 +685,10 @@ def main():
     with tempfile.TemporaryDirectory() as ll_dir:
         with open(os.path.join(ll_dir, "bundle.min.js"), "w", encoding="utf-8") as f:
             f.write("x" * 2050 + "\n")
-        p_ll_json = subprocess.run([sys.executable, scan_script, ll_dir, "--json"], capture_output=True, text=True)
+        p_ll_json = subprocess.run([sys.executable, scan_script, ll_dir, "--json"], capture_output=True, text=True)  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
         d_ll = json.loads(p_ll_json.stdout) if p_ll_json.returncode == 0 else {}
         sll = d_ll.get("skipped_long_lines", {})
-        p_ll_sum = subprocess.run([sys.executable, scan_script, ll_dir], capture_output=True, text=True)
+        p_ll_sum = subprocess.run([sys.executable, scan_script, ll_dir], capture_output=True, text=True)  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
         check(
             "Skipped lines > 2000 chars are reported in --json and summary",
             p_ll_json.returncode == 0
@@ -571,6 +697,104 @@ def main():
             and "Skipped 1 line(s) > 2000 chars" in p_ll_sum.stdout,
             f"json={sll} sum={p_ll_sum.stdout!r}",
         )
+
+    # ---- Issues #35, #36, #38, #8, #9: scanner rules, CLI flags, and installer gaps ----
+    with tempfile.TemporaryDirectory() as fix_dir:
+        with open(os.path.join(fix_dir, "tls_cap.go"), "w", encoding="utf-8") as f:
+            f.write('package p\nvar c = &tls.Config{MaxVersion: tls.VersionTLS12}\n')
+        with open(os.path.join(fix_dir, "tls_crd_schema.yaml"), "w", encoding="utf-8") as f:
+            f.write("description: MaxVersion defines the maximum TLS version that Traefik will accept.\n")
+        with open(os.path.join(fix_dir, "tls_default_const.go"), "w", encoding="utf-8") as f:
+            f.write("package p\nfunc f(c *tls.Config) { c.MaxVersion = DefaultTLSOptions.MaxVersion }\n")
+        with open(os.path.join(fix_dir, "kex.cs"), "w", encoding="utf-8") as f:
+            f.write("using System.Security.Cryptography;\nvar e = ECDiffieHellman.Create();\n")
+        for idx in range(10):
+            with open(os.path.join(fix_dir, f"rsa_{idx}.py"), "w", encoding="utf-8") as f:
+                f.write("from Crypto.PublicKey import RSA\nRSA.generate(2048)\n")
+        with open(os.path.join(fix_dir, "excluded.py"), "w", encoding="utf-8") as f:
+            f.write("RSA.generate(2048)\n")
+
+        p_fix = subprocess.run([sys.executable, scan_script, fix_dir, "--json"], capture_output=True, text=True)  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+        d_fix = json.loads(p_fix.stdout) if p_fix.returncode == 0 else {}
+        by_file_rule = {(x["file"], x["rule"]): x["severity"] for x in d_fix.get("findings", [])}
+        check("Issue #35: Go MaxVersion TLS 1.2 hits tls-protocols (HIGH) and ignores schema/default const",
+              by_file_rule.get(("tls_cap.go", "tls-protocols")) == "HIGH"
+              and ("tls_crd_schema.yaml", "tls-protocols") not in by_file_rule
+              and ("tls_default_const.go", "tls-protocols") not in by_file_rule,
+              str(by_file_rule))
+        check("Issue #36: .NET ECDiffieHellman hits kex-ecdh (HIGH), not ecc-keygen",
+              by_file_rule.get(("kex.cs", "kex-ecdh")) == "HIGH" and ("kex.cs", "ecc-keygen") not in by_file_rule,
+              str(by_file_rule))
+
+        p_full = subprocess.run([sys.executable, scan_script, fix_dir, "--full"], capture_output=True, text=True)  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+        check("Issue #38: --full shows all >8 hits without truncation",
+              p_full.returncode == 0 and "rsa_9.py" in p_full.stdout and "... and " not in p_full.stdout,
+              p_full.stdout)
+
+        p_cap2 = subprocess.run([sys.executable, scan_script, fix_dir, "--full", "--max-per-rule", "2"],  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                                capture_output=True, text=True)
+        check("Issue #38: --max-per-rule 2 caps --full output",
+              p_cap2.returncode == 0 and "... and 9 more" in p_cap2.stdout, p_cap2.stdout)
+
+        for bad_n in ("0", "-1"):
+            p_bad = subprocess.run([sys.executable, scan_script, fix_dir, "--max-per-rule", bad_n],  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                                   capture_output=True, text=True)
+            check(f"Issue #8: --max-per-rule {bad_n} rejected (rc=2)",
+                  p_bad.returncode == 2 and "must be >= 1" in p_bad.stderr, f"rc={p_bad.returncode}")
+
+        p_exc = subprocess.run([sys.executable, scan_script, fix_dir, "--exclude", "excluded.py", "--json"],  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                               capture_output=True, text=True)
+        d_exc = json.loads(p_exc.stdout) if p_exc.returncode == 0 else {}
+        check("Issue #9: --exclude omits matching file",
+              not any(x["file"] == "excluded.py" for x in d_exc.get("findings", [])), str(d_exc.get("findings")))
+
+        p_fail_hi = subprocess.run([sys.executable, scan_script, fix_dir, "--fail-on", "HIGH"],  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                                   capture_output=True, text=True)
+        check("Issue #9: --fail-on HIGH exits 1 when HIGH findings exist", p_fail_hi.returncode == 1)
+
+        with open(os.path.join(fix_dir, ".pqcignore"), "w", encoding="utf-8") as f:
+            f.write("rsa_*.py # local ignore\n")
+        trusted_ig = os.path.join(fix_dir, "trusted.ignore")
+        with open(trusted_ig, "w", encoding="utf-8") as f:
+            f.write("excluded.py # trusted ignore\n")
+        p_tig = subprocess.run([sys.executable, scan_script, fix_dir, "--ignore-file", trusted_ig, "--json"],  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                               capture_output=True, text=True)
+        d_tig = json.loads(p_tig.stdout) if p_tig.returncode == 0 else {}
+        tig_files = {x["file"] for x in d_tig.get("findings", [])}
+        check("Issue #9: --ignore-file overrides repo-local .pqcignore",
+              "excluded.py" not in tig_files and "rsa_0.py" in tig_files and "pqcignore_source" not in d_tig,
+              f"files={len(tig_files)} src={d_tig.get('pqcignore_source')}")
+
+    install_script = os.path.join(skill_root, "scripts", "install_commands.py")
+    with tempfile.TemporaryDirectory() as inst_dir:
+        if os.path.isfile(os.path.join(skill_root, "agents", "openai.yaml")):
+            p_c1 = subprocess.run([sys.executable, install_script, "--agent", "codex", "--dest", inst_dir],  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                                  capture_output=True, text=True)
+            codex_py = os.path.join(inst_dir, ".codex", "skills", "pqc-migration", "references", "lang", "python.md")
+            check("Issue #9: codex install copies references/lang/python.md",
+                  p_c1.returncode == 0 and os.path.isfile(codex_py), p_c1.stdout + p_c1.stderr)
+        else:
+            print("SKIP Issue #9: codex install check (agents/openai.yaml not present in installed skill folder)")
+
+        if os.path.isdir(os.path.join(skill_root, "commands")):
+            p_cl1 = subprocess.run([sys.executable, install_script, "--agent", "claude", "--dest", inst_dir],  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                                   capture_output=True, text=True)
+            cl_scan = os.path.join(inst_dir, ".claude", "commands", "pqc-scan.md")
+            with open(cl_scan, "w", encoding="utf-8") as f:
+                f.write("CUSTOM")
+            p_skip = subprocess.run([sys.executable, install_script, "--agent", "claude", "--dest", inst_dir],  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                                    capture_output=True, text=True)
+            with open(cl_scan, encoding="utf-8") as f:
+                kept_custom = f.read() == "CUSTOM"
+            p_force = subprocess.run([sys.executable, install_script, "--agent", "claude", "--dest", inst_dir, "--force"],  # allowlist: selftest harness runs local CLI scripts and loopback fixtures
+                                     capture_output=True, text=True)
+            with open(cl_scan, encoding="utf-8") as f:
+                overwritten = f.read() != "CUSTOM"
+            check("Issue #9: install_commands.py skips existing without --force and overwrites with --force",
+                  p_cl1.returncode == 0 and p_skip.returncode == 0 and kept_custom and p_force.returncode == 0 and overwritten,
+                  f"kept={kept_custom} overwritten={overwritten}")
+        else:
+            print("SKIP Issue #9: install_commands.py claude overwrite check (commands/ not present in installed skill folder)")
 
     print()
     if failures:

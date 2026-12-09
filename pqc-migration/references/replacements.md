@@ -11,7 +11,7 @@ quick web search for the current state and tell the user what you verified.
 |---|---|---|---|
 | RSA/ECDH key exchange in TLS | Hybrid `X25519MLKEM768` (X25519 + ML-KEM-768) | FIPS 203 + IETF TLS hybrid | **Now** |
 | RSA-OAEP / RSA key wrapping / ECIES | Hybrid KEM (ML-KEM-768 + X25519), derive key with HKDF, encrypt with AES-256-GCM (HPKE-style) | FIPS 203 | **Now** |
-| SSH key exchange | OpenSSH hybrid `mlkem768x25519-sha256` (supported in 9.9+, default in 10.0+) | - | **Now** (upgrade) |
+| SSH key exchange | OpenSSH hybrid `mlkem768x25519-sha256` (supported in 9.9+, default in 10.0+; last checked: 2026-12-08, source: https://www.openssh.com/txt/release-9.9, https://www.openssh.com/txt/release-10.0) | - | **Now** (upgrade) |
 | RSA/ECDSA TLS certificate | Keep for now. ML-DSA-65 later, once CAs and browsers support it | FIPS 204 | Wait, stay agile |
 | JWT `RS256` / `ES256` | Keep, but make `alg` configurable. Move to ML-DSA in JOSE/COSE once finalized | FIPS 204 | Plan |
 | Code signing, firmware, signed documents | ML-DSA-65, or SLH-DSA (hash-based, most conservative). LMS/XMSS for firmware | FIPS 204 / 205, SP 800-208 | **Plan soon** (long-lived) |
@@ -34,20 +34,20 @@ All need TLS 1.3 enabled.
 - **nginx** (built against OpenSSL 3.5+): `ssl_protocols TLSv1.2 TLSv1.3;` and
   `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`
 - **Apache** (OpenSSL 3.5+): `SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:secp256r1`
-- **Caddy / any Go server**: Go 1.24+ enables the hybrid by default: just rebuild with a
+- **Caddy / any Go server**: Go 1.24+ enables the hybrid by default (last checked: 2026-12-08, source: https://go.dev/doc/go1.24): just rebuild with a
   recent Go.
 - **AWS ALB/NLB/CloudFront**: post-quantum TLS security policies exist. Look up the current
   policy names in the AWS docs, as they change.
 - **Node.js**: check `node -p process.versions.openssl`. You need 3.5+ for hybrid groups.
   Often easiest to terminate TLS at nginx/CDN.
-- **Java**: JDK 24+ ships ML-KEM/ML-DSA APIs. Check release notes for hybrid TLS support
-  in your JDK.
+- **Java**: JDK 24+ ships ML-KEM/ML-DSA APIs (last checked: 2026-12-08, source: https://openjdk.org/jeps/496, https://openjdk.org/jeps/497). Check release notes for hybrid TLS support
+  in your JDK (verify).
 
 ## 3. Library notes (verify versions)
 
-- **OpenSSL 3.5+**: ML-KEM, ML-DSA, SLH-DSA, hybrid TLS groups. First choice for C/C++ stacks.
-- **BoringSSL / AWS-LC**: used by Chrome / AWS. Rust via `aws-lc-rs` with rustls.
-- **Go**: `crypto/mlkem` in the standard library (1.24+).
+- **OpenSSL 3.5+**: ML-KEM, ML-DSA, SLH-DSA, hybrid TLS groups (last checked: 2026-12-08, source: https://github.com/openssl/openssl/releases/tag/openssl-3.5.0). First choice for C/C++ stacks.
+- **BoringSSL / AWS-LC**: used by Chrome / AWS. Rust via `aws-lc-rs` with rustls (verify crate version).
+- **Go**: `crypto/mlkem` in the standard library (1.24+; last checked: 2026-12-08, source: https://go.dev/doc/go1.24).
 - **Bouncy Castle**: Java/C# ML-KEM and ML-DSA.
 - **liboqs** (Open Quantum Safe) and its language bindings: good for experiments and
   prototyping. Check maturity before production use.

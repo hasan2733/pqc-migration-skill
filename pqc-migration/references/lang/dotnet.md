@@ -7,4 +7,4 @@
   - *Safe (Ignore):* `AesGcm` (256-bit), `HMACSHA256`, `SHA256`, `Rfc2898DeriveBytes` (PBKDF2) / Argon2.
 - **Replacements:**
   - TLS KEX: .NET relies on OS TLS (Windows Schannel / Linux OpenSSL 3.5+, verify OS support for `X25519MLKEM768`); avoid pinning `SslProtocols.Tls12` only.
-  - App KEM / Signatures (`ML-KEM`, `ML-DSA`, `SLH-DSA`): .NET 10+ `MLKem`, `MLDsa`, `SlhDsa` in `System.Security.Cryptography` (verify exact SDK/OS support).
+  - App KEM / Signatures (`ML-KEM`, `ML-DSA`, `SLH-DSA`): .NET 10+ `MLKem`, `MLDsa`, `SlhDsa` in `System.Security.Cryptography` (last checked: 2026-12-08, source: https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-10/libraries; verify exact SDK/OS support).

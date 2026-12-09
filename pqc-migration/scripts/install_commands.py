@@ -32,9 +32,9 @@ AGENT_SPECS = {
         "global_rel": os.path.join(".gemini", "commands", "pqc"),
     },
     "antigravity": {
-        "src": os.path.join(COMMANDS_DIR, "antigravity"),
-        "project_rel": os.path.join(".agent", "workflows"),
-        "global_rel": os.path.join(".gemini", "config", "global_workflows"),
+        "mode": "skill",
+        "project_rel": os.path.join(".agents", "skills", "pqc-migration"),
+        "global_rel": os.path.join(".gemini", "config", "skills", "pqc-migration"),
     },
     "cursor": {
         "src": os.path.join(COMMANDS_DIR, "cursor"),
@@ -69,8 +69,28 @@ AGENT_SPECS = {
 }
 
 
-def copy_file(src_file, dst_file, dry_run, force):
-    exists = os.path.exists(dst_file)
+def _ensure_within(path, root_real):
+    """Raise ValueError if path or any symlink ancestor escapes root_real."""
+    cur = os.path.abspath(path)
+    while True:
+        if os.path.islink(cur):
+            resolved = os.path.realpath(cur)
+            try:
+                in_root = os.path.commonpath([root_real, resolved]) == root_real
+            except ValueError:
+                in_root = False
+            if not in_root:
+                raise ValueError(f"refusing symlink pointing outside target directory: {cur}")
+        if os.path.abspath(cur) == root_real or os.path.realpath(cur) == root_real or os.path.dirname(cur) == cur:
+            break
+        cur = os.path.dirname(cur)
+
+
+def copy_file(src_file, dst_file, dry_run, force, target_real=None):
+    if target_real is not None:
+        _ensure_within(dst_file, target_real)
+    is_link = os.path.islink(dst_file)
+    exists = os.path.exists(dst_file) or is_link
     if exists and not force:
         print(f"SKIP {dst_file} (exists; use --force to overwrite)")
         return
@@ -79,6 +99,8 @@ def copy_file(src_file, dst_file, dry_run, force):
         print(f"[dry-run] {action} {src_file} -> {dst_file}")
     else:
         os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+        if is_link:
+            os.unlink(dst_file)
         shutil.copy2(src_file, dst_file)
         print(f"{action} {dst_file}")
 
@@ -90,33 +112,47 @@ def install_for_agent(agent, dest_root, use_global, dry_run, force):
         print(f"SKIP {agent}: global install path is IDE-profile managed (use project --dest)")
         return 0
     base = os.path.expanduser("~") if use_global else os.path.abspath(dest_root)
-    target_dir = os.path.join(base, rel)
-
-    if spec.get("mode") == "skill":
-        for sub in ("SKILL.md", os.path.join("agents", "openai.yaml")):
-            copy_file(os.path.join(SKILL_ROOT, sub), os.path.join(target_dir, sub), dry_run, force)
-        for folder in ("references", "scripts"):
-            src_sub = os.path.join(SKILL_ROOT, folder)
-            for dirpath, dirnames, filenames in os.walk(src_sub):
-                dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
-                rel_sub = os.path.relpath(dirpath, src_sub)
-                for fn in sorted(filenames):
-                    if fn.endswith(".pyc"):
-                        continue
-                    sf = os.path.join(dirpath, fn)
-                    dst = os.path.join(target_dir, folder, fn) if rel_sub == "." else os.path.join(target_dir, folder, rel_sub, fn)
-                    copy_file(sf, dst, dry_run, force)
-        return 0
-
-    src_dir = spec["src"]
-    if not os.path.isdir(src_dir):
-        print(f"error: missing source commands dir {src_dir}", file=sys.stderr)
+    base_real = os.path.realpath(base)
+    target_dir = os.path.join(base_real, rel)
+    try:
+        _ensure_within(target_dir, base_real)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 2
-    for fn in sorted(os.listdir(src_dir)):
-        sf = os.path.join(src_dir, fn)
-        if os.path.isfile(sf):
-            copy_file(sf, os.path.join(target_dir, fn), dry_run, force)
-    return 0
+    target_real = os.path.realpath(target_dir)
+
+    try:
+        if spec.get("mode") == "skill":
+            top_files = ["SKILL.md"]
+            if agent == "codex":
+                top_files.append(os.path.join("agents", "openai.yaml"))
+            for sub in top_files:
+                copy_file(os.path.join(SKILL_ROOT, sub), os.path.join(target_dir, sub), dry_run, force, target_real)
+            for folder in ("references", "scripts"):
+                src_sub = os.path.join(SKILL_ROOT, folder)
+                for dirpath, dirnames, filenames in os.walk(src_sub):
+                    dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+                    rel_sub = os.path.relpath(dirpath, src_sub)
+                    for fn in sorted(filenames):
+                        if fn.endswith(".pyc"):
+                            continue
+                        sf = os.path.join(dirpath, fn)
+                        dst = os.path.join(target_dir, folder, fn) if rel_sub == "." else os.path.join(target_dir, folder, rel_sub, fn)
+                        copy_file(sf, dst, dry_run, force, target_real)
+            return 0
+
+        src_dir = spec["src"]
+        if not os.path.isdir(src_dir):
+            print(f"error: missing source commands dir {src_dir}", file=sys.stderr)
+            return 2
+        for fn in sorted(os.listdir(src_dir)):
+            sf = os.path.join(src_dir, fn)
+            if os.path.isfile(sf):
+                copy_file(sf, os.path.join(target_dir, fn), dry_run, force, target_real)
+        return 0
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 def main():
@@ -135,6 +171,12 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print actions without writing files")
     ap.add_argument("--force", action="store_true", help="overwrite existing command files")
     args = ap.parse_args()
+    if not args.use_global and not args.dest.strip():
+        print("error: --dest must not be empty", file=sys.stderr)
+        return 2
+    if not args.use_global and os.path.exists(args.dest) and not os.path.isdir(args.dest):
+        print(f"error: {args.dest} is not a directory", file=sys.stderr)
+        return 2
 
     agents = sorted(AGENT_SPECS.keys()) if args.agent == "all" else [args.agent]
     rc = 0

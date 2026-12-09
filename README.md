@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="./assets/pqc-logo.png" alt="PQC Migration Skill Logo" width="108" height="108" />
+  <img src="./assets/pqc-logo.png" alt="pqc-migration — Post-Quantum Cryptography (PQC) Audit and Migration Skill Logo" width="108" height="108" />
   <h1>pqc-migration</h1>
-  <p><strong>Post-Quantum Cryptography Audit &amp; Migration Skill for Coding Agents</strong></p>
-  <p>A Python 3.8+ standard-library-only Agent Skill that scans repositories for RSA, ECC, DH, and Ed25519 usages, probes live TLS 1.3 endpoints for <code>X25519MLKEM768</code>, and produces a prioritized migration plan.</p>
+  <p><strong>Post-Quantum Cryptography (PQC) Audit &amp; Migration Skill for AI Coding Agents</strong></p>
+  <p>A zero-dependency Python 3.8+ Agent Skill that scans repositories for quantum-vulnerable cryptography (RSA, ECDSA, ECDH, DH, Ed25519), probes live TLS 1.3 endpoints for hybrid <code>X25519MLKEM768</code>, and generates prioritized NIST FIPS 203/204/205 (<code>ML-KEM</code>, <code>ML-DSA</code>, <code>SLH-DSA</code>) migration plans.</p>
   <p>
     <a href="https://github.com/sujalmallick/pqc-migration-skill"><img src="https://img.shields.io/badge/Python-3.8%2B%20(stdlib%20only)-3776AB?logo=python&logoColor=white" alt="Python 3.8+" /></a>
-    <a href="pqc-migration/SKILL.md"><img src="https://img.shields.io/badge/Manual--Only-Slash%20Commands-818CF8" alt="Manual-Only Slash Commands" /></a>
+    <a href="pqc-migration/SKILL.md"><img src="https://img.shields.io/badge/Agent%20Skills-Spec%20%2B%20Slash%20Commands-818CF8" alt="Agent Skills Spec and Slash Commands" /></a>
     <a href="pqc-migration/scripts/selftest.py"><img src="https://img.shields.io/badge/Self--Tests-Passing-22C55E" alt="Self-Tests" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" /></a>
   </p>
@@ -43,9 +43,9 @@ Generic coding agents asked to audit a repository for post-quantum readiness oft
 git clone https://github.com/sujalmallick/pqc-migration-skill.git
 ```
 
-### 2. Use with `/` Commands (Manual-Only)
+### 2. Use with `/` Commands or Skill Discovery
 
-`pqc-migration` sets `disable-model-invocation: true` in [SKILL.md](pqc-migration/SKILL.md) and `allow_implicit_invocation: false` in [agents/openai.yaml](pqc-migration/agents/openai.yaml) so it runs only when explicitly invoked.
+[SKILL.md](pqc-migration/SKILL.md) uses Agent Skills spec frontmatter for skill discovery and `/pqc-migration`, while [commands/claude/](pqc-migration/commands/claude/) (`disable-model-invocation: true`, `argument-hint`) and [agents/openai.yaml](pqc-migration/agents/openai.yaml) (`allow_implicit_invocation: false`) keep those CLI command copies manual-only.
 
 ```bash
 # Preview installation (never overwrites without --force)
@@ -54,6 +54,8 @@ python pqc-migration/scripts/install_commands.py --agent all --dest /path/to/pro
 # Install for a specific agent (e.g. claude, gemini, codex, cursor, antigravity)
 python pqc-migration/scripts/install_commands.py --agent claude --dest /path/to/project
 ```
+
+Use a project directory for `--dest`. The installer creates it if needed and exits with status 2 if the path is empty, whitespace-only, or points to a file.
 
 Commands:
 - `/pqc-scan [path]` (`/pqc:scan` in Gemini CLI, `$pqc-migration` in Codex): Audit a repository and deliver a migration plan.
@@ -77,22 +79,24 @@ python pqc-migration/scripts/scan_repo.py /path/to/repo --json
 python pqc-migration/scripts/check_tls.py https://example.com:443
 ```
 
+The scanner's `--json` and `--full` output modes are mutually exclusive. `--max-per-rule N` requires `--full` and a positive `N`; repeat `--exclude GLOB` to skip paths (a leading `./` is accepted). It skips common generated caches (`.pytest_cache`, `.mypy_cache`, `.ruff_cache`) and lockfiles such as `uv.lock`. Old-runtime findings include Node.js 6–20 and Go 1.0–1.23 container image tags.
+
 IPv6 targets must be bracketed, for example `[::1]` or `https://[::1]:443`. Bare IPv6 targets return a usage error with a bracketing hint.
 
 TLS connection/DNS errors, timeouts and other inconclusive probes report `ERROR`; retry after checking the endpoint and network. `NO_TLS13` requires an explicit OpenSSL protocol-version rejection from the default TLS 1.3 probe. Both outcomes retain a nonzero CLI exit status.
 
 ---
 
-## Agent Support: Docs-Verified, Not Live-Tested
+## Agent Support
 
-Slash commands and agent configurations are **docs-verified, not live-tested** in external agent CLIs:
+Antigravity (`/pqc-migration`, `/pqc-scan`, `/pqc-tls`, `/pqc-expand`) has been live-tested end-to-end on Windows; other CLI slash commands and agent configurations remain **docs-verified, not live-tested**:
 
 | Agent | Format & Project Path | Docs-Verified | Live-Tested | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **Claude Code** | `.claude/commands/*.md` | Yes (`code.claude.com`) | No | `disable-model-invocation: true` in `SKILL.md` |
+| **Claude Code** | `.claude/commands/*.md` | Yes (`code.claude.com`) | No | `disable-model-invocation: true` in `commands/claude/*.md` |
 | **Codex CLI** | `.codex/skills/pqc-migration/` | Yes (Codex docs) | No | `allow_implicit_invocation: false` in `agents/openai.yaml` |
 | **Gemini CLI** | `.gemini/commands/pqc/*.toml` | Yes (`geminicli.com`) | No | Never installs into `.gemini/skills/` |
-| **Antigravity** | `.agent/workflows/*.md` | Path verified (`migrate-workflows`) | No | Uses plain prose (arg interpolation unverified) |
+| **Antigravity** | `.agents/skills/pqc-migration/` / `~/.gemini/config/skills/pqc-migration/` | Yes (`agy-customizations` / `migrate-workflows`) | Yes (end-to-end) | Full skill install (`SKILL.md`, `references/`, `scripts/`); `/pqc-scan`, `/pqc-tls`, `/pqc-expand` live-tested |
 | **Cursor** | `.cursor/commands/*.md` | Yes (Cursor docs) | No | Command files only |
 | **GitHub Copilot** | `.github/prompts/*.prompt.md` | Project path yes | No | Global IDE profile path unverified |
 | **Windsurf** | `.windsurf/workflows/*.md` | Project path yes | No | Global path unverified |
@@ -106,16 +110,16 @@ Slash commands and agent configurations are **docs-verified, not live-tested** i
 
 ### 1. Recall on Multi-Surface Repos (`pomerium` @ `f0dd3f22`, `traefik-helm` @ `49257540`)
 
-**Stage 2 comparison (`n=3` per repo, blind, 2 evaluators, same `inherit` model):**
+**Step D re-benchmark (`n=3` per repo, blind, 2 evaluators, interleaved, `gemini-4-hydrogen-medium`, `0` runs `"not run"`):**
 
-| Condition | In-Scope Recall (E1 / E2) | All-GT Recall (E1 / E2) | False Alarms | Strict Act (0–4) | Input Tokens (Avg) | Output Tokens (Avg) | Wall Time (Avg) | Lines |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** (rules only, reused) | **81.8%** (`27/33`) / **81.8%** (`27/33`) | **87.5%** (`42/48`) / **87.5%** (`42/48`) | 0 | 3.83 | 108.3k | 15.2k | 131.7s | 93.3 |
-| **V1new-file** (`pqc-report-full.md`) | **78.8–81.8%** (`26–27/33`) | **83.3–87.5%** (`40–42/48`) | 0 | 4.00 | 103.3k | 15.8k | 158.8s | 134.5 |
-| **V1new-chat** (default summary) | **75.8%** (`25/33`) / **75.8%** (`25/33`) | **79.2%** (`38/48`) / **83.3%** (`40/48`) | 0 | 4.00 | 103.3k | 15.8k | 158.8s | 26.7 |
-| **E** (`DrCintas/quantum-safe` @ `05c8019`, MIT) | **72.7%** (`24/33`) / **72.7%** (`24/33`) | **79.2%** (`38/48`) / **79.2%** (`38/48`) | 0 | 2.50 | 119.9k | 16.3k | 139.7s | 49.0 |
+| Condition | In-Scope Recall (E1 / E2) | All-GT Recall (E1 / E2) | False Alarms | Strict Act (0–4) | Lines |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **C** (rules only) | **81.8%** (`27/33`) / **81.8%** (`27/33`) | **87.5%** (`42/48`) / **87.5%** (`42/48`) | 0 | 4.00 | 107.3 |
+| **V1-file** (`pqc-report-full.md`) | **78.8%** (`26/33`) / **81.8%** (`27/33`) | **85.4%** (`41/48`) / **87.5%** (`42/48`) | 0 | 4.00 | 144.3 |
+| **V1-chat** (default summary) | **75.8%** (`25/33`) / **75.8%** (`25/33`) | **83.3%** (`40/48`) / **83.3%** (`40/48`) | 0 | 4.00 | 25.7 |
 
-- **5-point stability rule (`V1new-chat` vs `C`, `n=3`):** `V1new-chat` (the default summary users see in chat) scores `25/33` (`75.8%`, both Eval 1 and Eval 2) vs `C` `27/33` (`81.8%`, both evaluators) = **`-6.0` percentage points** in-scope (`-8.3` pts Eval 1 / `-4.2` pts Eval 2 on All-GT: `38/48` and `40/48` vs `42/48`). Because `V1new-chat` exceeds the 5-point threshold, `pqc-migration` **remains beta**. `V1new-file` (`pqc-report-full.md`) spans `26–27/33` in-scope (`26/33` Eval 1, `27/33` Eval 2) and `40–42/48` All-GT (`40/48` Eval 1, `42/48` Eval 2).
+- **5-point stability rule (`V1-chat` vs `C`, `n=3`):** `V1-chat` scores `25/33` (`75.8%`, both evaluators) vs `C` `27/33` (`81.8%`, both evaluators) = **`-6.1` percentage points** in-scope (`-4.2` pts All-GT: `40/48` vs `42/48`). Because `V1-chat` exceeds the 5-point in-scope threshold, `pqc-migration` **remains beta**. `V1-file` (`pqc-report-full.md`) spans `26–27/33` in-scope and `41–42/48` All-GT.
+- **Step C trigger & `(verify)` trap checks (post-`3d927d4`):** `20/20` on the 20-prompt trigger router (`10/10` true positives including informal PQC readiness queries, `10/10` true negatives); `3/3` with the `(verify)` rule vs `0/3` without it on blind version-support trap prompts.
 - **Stage 2 caveats:**
   - GT #3 (witness cosigning keys) on `traefik-helm` was missed in all 3 `V1new` runs despite the 9-category checklist.
   - `C`, `V1new`, and `E` runs were **not interleaved in time** (`C` was reused from earlier runs).
@@ -124,6 +128,7 @@ Slash commands and agent configurations are **docs-verified, not live-tested** i
 - **Scanner-only comparison (9 pinned repos, `45` GT items = `39` in-scope + `6` borderline):**
   - Method: `pqc_scan.py` from `DrCintas/quantum-safe` @ `05c8019` (MIT License) vs `pqc-migration/scripts/scan_repo.py` run on the same 9 pinned repos (`node-express-boilerplate`, `django-oauth-toolkit`, `age`, `go-jose`, `terraform-aws-cloudfront-s3-cdn`, `authelia`, `nginx-k8s-ingress`, `pomerium`, `traefik-helm`) against pre-written ground truth; no code or text was copied from `DrCintas/quantum-safe`.
   - Result: ours `26/45` (`23/39` in-scope) vs theirs `28/45` default (`23/39` in-scope; `29/45` with `--include-tests` from `*_test.go` hits); ours is far shorter (`9–18` lines vs `20–570` lines); ours `0/6` on `traefik-helm` vs theirs `2/6`.
+  - Full 17-repo pinned benchmark list (name, URL, commit SHA): [`benchmarks/pinned_repos.json`](benchmarks/pinned_repos.json).
 - **25-line cap ablation (`n=2` per repo, blind):**
 
 | Condition | All-GT Recall | In-Scope Recall | False Alarms | Input Tokens (Avg) | Output Tokens (Avg) | Active Time (Avg) | Report Lines |
@@ -136,13 +141,13 @@ Slash commands and agent configurations are **docs-verified, not live-tested** i
 
 - The ~25-line 7-block cap is **a cause** of the recall drop (`C` `86.4%` -> `C7` `72.7%`, `n=2`, `2` repos, `22` in-scope items, `1` item = `4.5` percentage points). On a separate `n=2` blind check (`authelia` @ `e20bff18`, `nginxinc/kubernetes-ingress` @ `fbae6103`), prior `B_7c` trailed `C` (`57.1%` vs `96.4%` in-scope; `61.1%` vs `94.4%` All-GT).
 - **Packaging & trigger checks:**
-  - Claude.ai package `pqc-migration-claude-ai.skill` (`12` files, SHA-256 `96714460b6e2aa654ea7471e4211d5f8048031395ed29c43628770f6948a71d5`) is **unverified until the owner uploads it**; no external skill validator was run. Claude Code / CLI package `pqc-migration.skill` (`42` files, SHA-256 `60ccbd8075de4d4d7455a070d33ac3733a9a04c4c6051a98c3e8478bff2a6ffc`).
+  - Claude.ai package `pqc-migration-claude-ai.skill` (`12` files, SHA-256 `7918c4900757d76619dcd2a9fb47fcbf096b7c863efc7cabf7f7d7f8416db849`) is **unverified until the owner uploads it**; CI builds and validates its package structure. Claude Code / CLI package `pqc-migration.skill` (`42` files, SHA-256 `1374556aaa8d12117d406d7b5976a1591e32ceba6e4d45632961665872b72315`).
   - **Stage 3b per-language references:** `n=2`, 2 repos (`pomerium`, `traefik-helm`; Go/Helm only), no recall drop, tokens `+0.7%`, gain within noise (`16/22` to `18/22`, strict actionability agreement `10/16`); Python/Node/Java/.NET/Rust files unbenchmarked (lang-file match is inferred from file timestamps for six files, and `other.md` changed after the benchmark — nginx/Envoy line only; not hash-verified before the run).
   - **Tuning vs fresh-repo status:** `pomerium` and `traefik-helm` are now **tuning repos**; fresh-repo validation (**Stage 4**) has **not been run**.
   - Claude.ai `manual-plus-auto-trigger` description explicitly excludes symmetric crypto (`AES`, `SHA-256`, `bcrypt`) and general coding questions (**design intent, not measured** — must be hand-tested after upload to Claude.ai):
     - **Should trigger (5, design intent):** (1) `"Audit this repo for post-quantum readiness."` (2) `"Are our RSA and ECDSA JWTs vulnerable to quantum computers?"` (3) `"Check if https://example.com supports X25519MLKEM768."` (4) `"Help me plan our migration off ECDH and RSA-OAEP for harvest-now-decrypt-later."` (5) `"Review our nginx TLS and SSH keys for PQC migration."`
     - **Should NOT trigger (5, design intent):** (1) `"Hash user passwords with bcrypt or argon2 in Node."` (2) `"Encrypt this database column with AES-256-GCM."` (3) `"Compute a SHA-256 checksum for this file in Python."` (4) `"Fix this TypeScript React hydration error."` (5) `"Explain how HMAC-SHA256 webhook verification works."`
-- **Evidence caveats:** Inter-evaluator agreement (`20/24` exact recall and `24/24` within ±1 in Stage 2; `32/36` actionability on the 36-run re-score) is **weak evidence** because both evaluators used the same rubric on small samples. In an earlier `B_7c` blind run, `[tool]` path redaction caused `VERIFY` deductions (`2.67` redacted vs `3.17` unredacted).
+- **Evidence caveats:** Step D inter-evaluator agreement (`17/18` exact `gt_matched`, `18/18` within ±1 on the 18 blind reports) uses the same rubric on small samples (`n=3` per repo). In an earlier `B_7c` blind run, `[tool]` path redaction caused `VERIFY` deductions (`2.67` redacted vs `3.17` unredacted).
 
 ### 2. Actionability & Token Cost (`node-express-boilerplate`, `django-oauth-toolkit`, `FiloSottile/age`; `n=2`, blind)
 
@@ -159,6 +164,12 @@ Slash commands and agent configurations are **docs-verified, not live-tested** i
 
 - **Scanner precision/recall:** Fresh un-tuned runs on `go-jose` (`4/4 = 100%` recall, `19/23 = 82.6%` precision) and `terraform-aws-cloudfront-s3-cdn` (`2/2 = 100%` recall, `4/4 = 100%` precision); `age` `src` precision remains **`9/13 = 69.2%` (a miss against the `80%` target)**.
 - **Slash-command live testing:** All slash commands are **docs-verified, not live-tested** (Claude Code `/pqc-scan` and Gemini CLI `/pqc:scan` were not live-invoked; Antigravity argument interpolation is unverified).
+
+---
+
+## Contributing
+
+Fork the repository, branch from **`develop`**, and open all pull requests against **`develop`** (not `main`; `develop` is promoted to `main` for releases). Run `python tools/check.py` locally before pushing and see [CONTRIBUTING.md](CONTRIBUTING.md) for the full checklist.
 
 ---
 

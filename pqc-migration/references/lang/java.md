@@ -6,5 +6,5 @@
   - *Vulnerable (Plan/Flexible):* `Signature.getInstance("SHA256withRSA" | "SHA256withECDSA" | "Ed25519")`, `KeyStore`/X.509 cert issuance, asymmetric JWTs.
   - *Safe (Ignore):* `AES/GCM/NoPadding` (256-bit), `HmacSHA256`, `SHA-256`/`512`, `BCrypt`/`Argon2`.
 - **Replacements:**
-  - TLS KEX: Java 24+ JCA includes ML-KEM/ML-DSA APIs (verify JDK version and JSSE hybrid `X25519MLKEM768` enablement); otherwise verify BouncyCastle JSSE/OpenSSL provider.
-  - App KEM / Signatures (`ML-KEM`, `ML-DSA`, `SLH-DSA`): JDK 24+ `KEM` / `KeyPairGenerator.getInstance("ML-KEM" | "ML-DSA")` (verify) or BouncyCastle (`bcprov`, verify version).
+  - TLS KEX: Java 24+ JCA includes ML-KEM/ML-DSA APIs (last checked: 2026-12-08, source: https://openjdk.org/jeps/496, https://openjdk.org/jeps/497); verify JDK version and JSSE hybrid `X25519MLKEM768` enablement, or verify BouncyCastle JSSE/OpenSSL provider.
+  - App KEM / Signatures (`ML-KEM`, `ML-DSA`, `SLH-DSA`): JDK 24+ `KEM` / `KeyPairGenerator.getInstance("ML-KEM" | "ML-DSA")` (last checked: 2026-12-08, source: https://openjdk.org/jeps/496, https://openjdk.org/jeps/497) or BouncyCastle (`bcprov`, verify version).

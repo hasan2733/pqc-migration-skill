@@ -13,18 +13,18 @@ import argparse
 import json
 import re
 import shutil
-import subprocess
+import subprocess  # allowlist: invokes local openssl CLI for TLS 1.3 handshake probing
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit  # allowlist: parses host, port, and scheme from CLI target URL
 
 PQ_GROUP = "X25519MLKEM768"
 
 
 def run(cmd, stdin=b"", timeout=20):
     try:
-        p = subprocess.run(cmd, input=stdin, capture_output=True, timeout=timeout)
+        p = subprocess.run(cmd, input=stdin, capture_output=True, timeout=timeout)  # allowlist: runs local openssl CLI with timeout
         return p.returncode, p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired:  # allowlist: handles openssl CLI timeout
         return 124, "timeout"
     except FileNotFoundError:
         return 127, "openssl not found"
@@ -84,7 +84,8 @@ def parse_cert(pem):
 
 
 def handshake(host, port, groups=None):
-    cmd = ["openssl", "s_client", "-connect", f"{host}:{port}", "-servername", host,
+    connect_host = f"[{host}]" if ":" in host else host
+    cmd = ["openssl", "s_client", "-connect", f"{connect_host}:{port}", "-servername", host,
            "-tls1_3", "-showcerts"]
     if groups:
         cmd += ["-groups", groups]
@@ -126,10 +127,17 @@ def check(host, port):
             info2 = parse_handshake(out2)
             if handshake_succeeded(info2):
                 info = info2
-                result["verdict"] = "CLASSICAL_ONLY"
-                result["notes"].append(
-                    f"Server does not accept {PQ_GROUP}; it negotiated {info.get('group', 'a classical group')}. "
-                    "Enable hybrid PQ key exchange (see references/replacements.md).")
+                grp = info.get("group", "")
+                if grp and "MLKEM" in grp.upper():
+                    result["verdict"] = "PQ_KEY_EXCHANGE_OK"
+                    result["notes"].append(
+                        f"Strict -groups {PQ_GROUP} probe failed, but default handshake negotiated {grp} "
+                        "(hybrid post-quantum).")
+                else:
+                    result["verdict"] = "CLASSICAL_ONLY"
+                    result["notes"].append(
+                        f"Server does not accept {PQ_GROUP}; it negotiated {grp or 'a classical group'}. "
+                        "Enable hybrid PQ key exchange (see references/replacements.md).")
             else:
                 result["verdict"], note = handshake_failure(rc2, out2)
                 result["notes"].append(note)
@@ -195,7 +203,7 @@ def main():
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target", help="host, host:port, [ipv6]:port, or https://host:port/path")
-    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--json", action="store_true", help="output JSON instead of text")
     args = ap.parse_args()
 
     try:
