@@ -203,7 +203,7 @@ def main():
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target", help="host, host:port, [ipv6]:port, or https://host:port/path")
-    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--json", action="store_true", help="output JSON instead of text")
     args = ap.parse_args()
 
     try:

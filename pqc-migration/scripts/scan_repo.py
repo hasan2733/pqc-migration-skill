@@ -25,11 +25,11 @@ from collections import defaultdict
 SKIP_DIRS = {
     ".git", "node_modules", "venv", ".venv", "env", "dist", "build", "vendor",
     "__pycache__", ".idea", ".gradle", "target", ".next", ".tox", "site-packages",
-    "Pods", ".dart_tool", ".terraform",
+    "Pods", ".dart_tool", ".terraform", ".pytest_cache", ".mypy_cache", ".ruff_cache",
 }
 SKIP_FILES = {
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock",
-    "go.sum", "Cargo.lock", "composer.lock", "Gemfile.lock",
+    "go.sum", "Cargo.lock", "composer.lock", "Gemfile.lock", "uv.lock",
 }
 MAX_BYTES = 1_000_000
 MAX_LINE_LEN = 2000
@@ -58,7 +58,7 @@ RULES = [
      "Managed or proxy TLS policy. Check whether a post-quantum policy / TLS 1.3 hybrid group is enabled.", None),
 
     ("old-runtime", "key-exchange", "LOW",
-     r"^\s*FROM\s+(?:--platform=\S+\s+)?(?:node:(?:1[0-9]|20)\b|python:(?:2\.|3\.(?:[6-9]|10|11)\b)|golang:1\.(?:1[0-9]|2[0-3])\b)",
+     r"^\s*FROM\s+(?:--platform=\S+\s+)?(?:node:(?:[6-9]|1[0-9]|20)\b|python:(?:2\.|3\.(?:[6-9]|10|11)\b)|golang:1\.(?:[0-9]|1[0-9]|2[0-3])\b)",
      "Older container base image likely ships OpenSSL < 3.5 (no ML-KEM TLS). Pin a runtime with OpenSSL 3.5+.", DOCKER_FILES),
 
     # ---- Encryption with asymmetric keys (HNDL) ----
@@ -237,7 +237,15 @@ def classify_path(rel: str) -> str:
     return "src"
 
 
+def _strip_dot_slash(pattern):
+    """Drop leading ``./`` (and ``.\\`` on Windows) so ``--exclude ./a.py`` matches ``a.py``."""
+    while pattern.startswith(("./", ".\\")):
+        pattern = pattern[2:]
+    return pattern
+
+
 def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=None):
+    excludes = [_strip_dot_slash(g) for g in excludes]
     gi_patterns = load_gitignore(root)
     pqcignore_rules = pqcignore_rules or []
     root_real = os.path.realpath(root)
@@ -504,8 +512,9 @@ def main():
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("repo", help="path to repository root")
-    ap.add_argument("--json", action="store_true", help="output JSON instead of markdown")
-    ap.add_argument("--full", action="store_true", help="show full per-rule file list in markdown")
+    output_mode = ap.add_mutually_exclusive_group()
+    output_mode.add_argument("--json", action="store_true", help="output JSON instead of markdown")
+    output_mode.add_argument("--full", action="store_true", help="show full per-rule file list in markdown")
     ap.add_argument("--max-per-rule", type=int, default=None,
                     help="cap hits shown per rule in --full markdown (default: unlimited)")
     ap.add_argument("--exclude", action="append", default=[], help="glob to skip (repeatable)")
