@@ -65,6 +65,21 @@ class TestScannerCLI(unittest.TestCase):
                 r = self._run(d, "--max-per-rule", bad)
                 self.assertEqual(r.returncode, 2)
 
+    def test_json_and_full_together_exit_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.js"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' });\n")
+
+            r_both = self._run(d, "--json", "--full")
+            self.assertEqual(r_both.returncode, 2)
+            self.assertIn("not allowed with argument", r_both.stderr)
+
+            r_json = self._run(d, "--json")
+            self.assertEqual(r_json.returncode, 0, r_json.stderr)
+
+            r_full = self._run(d, "--full")
+            self.assertEqual(r_full.returncode, 0, r_full.stderr)
+
     def test_pqcignore_gitignore_and_ignore_file(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, ".gitignore"), "w", encoding="utf-8") as fh:

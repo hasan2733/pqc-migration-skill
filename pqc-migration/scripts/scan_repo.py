@@ -512,8 +512,9 @@ def main():
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("repo", help="path to repository root")
-    ap.add_argument("--json", action="store_true", help="output JSON instead of markdown")
-    ap.add_argument("--full", action="store_true", help="show full per-rule file list in markdown")
+    output_mode = ap.add_mutually_exclusive_group()
+    output_mode.add_argument("--json", action="store_true", help="output JSON instead of markdown")
+    output_mode.add_argument("--full", action="store_true", help="show full per-rule file list in markdown")
     ap.add_argument("--max-per-rule", type=int, default=None,
                     help="cap hits shown per rule in --full markdown (default: unlimited)")
     ap.add_argument("--exclude", action="append", default=[], help="glob to skip (repeatable)")
