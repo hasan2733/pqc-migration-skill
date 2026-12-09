@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed `scan_repo.py --full` Markdown so snippets containing backticks use a longer code-span fence.
 - Added `schema_version: 1` to `scan_repo.py --json` output (additive; all existing keys unchanged).
 - Added contributor gate (`tools/check.py`), `unittest` suite (`tests/`), golden snapshots (`tests/golden/`), and CI workflow (`.github/workflows/check.yml`).
 

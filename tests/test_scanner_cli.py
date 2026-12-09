@@ -122,6 +122,26 @@ class TestScannerCLI(unittest.TestCase):
             self.assertNotIn("pqcignore_source", ext_data)
             self.assertEqual({f["file"] for f in ext_data["findings"]}, {"skip.py"})
 
+    def test_full_markdown_backtick_snippet_uses_longer_fence(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "bt.js"), "w", encoding="utf-8") as fh:
+                fh.write("const tok = jwt.sign(p, k, { algorithm: `RS256` });\n")
+            r = self._run(d, "--full")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(
+                "``const tok = jwt.sign(p, k, { algorithm: `RS256` });``",
+                r.stdout,
+            )
+
+    def test_full_markdown_plain_snippet_keeps_single_backticks(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.js"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' });\n")
+            r = self._run(d, "--full")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("`jwt.sign(p, k, { algorithm: 'RS256' });`", r.stdout)
+            self.assertNotIn("``jwt.sign", r.stdout)
+
     def test_secret_redaction_in_full_and_json(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "deploy.sh"), "w", encoding="utf-8") as fh:

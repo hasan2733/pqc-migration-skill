@@ -452,6 +452,14 @@ def render_summary(findings, files_scanned, pqcignore_hits=None, is_repo_local=F
     return "\n".join(out)
 
 
+def inline_code(text):
+    """Wrap text in a Markdown code span that survives backticks in the text."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def render_markdown(findings, files_scanned, max_per_rule, pqcignore_hits=None, is_repo_local=False, long_line_skips=None):
     by_rule = defaultdict(list)
     for f in findings:
@@ -480,7 +488,7 @@ def render_markdown(findings, files_scanned, max_per_rule, pqcignore_hits=None, 
             lines_list = it.get("lines") or [it["line"]]
             loc = f"{it['file']}:{','.join(str(x) for x in lines_list)}"
             cnt = f" (x{it['count']})" if it.get("count", 1) > 1 else ""
-            out.append(f"- `{loc}` [{it['confidence']}/{it['path_type']}]{cnt}: `{it['snippet']}`")
+            out.append(f"- `{loc}` [{it['confidence']}/{it['path_type']}]{cnt}: {inline_code(it['snippet'])}")
         if max_per_rule is not None and len(items) > max_per_rule:
             out.append(f"- ... and {len(items) - max_per_rule} more (use --full or --json for all)")
         out.append("")
