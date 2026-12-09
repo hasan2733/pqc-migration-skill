@@ -122,6 +122,38 @@ class TestScannerCLI(unittest.TestCase):
             self.assertNotIn("pqcignore_source", ext_data)
             self.assertEqual({f["file"] for f in ext_data["findings"]}, {"skip.py"})
 
+    def test_inline_block_comment_does_not_suppress_tls_protocols(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.go"), "w", encoding="utf-8") as fh:
+                fh.write("MinVersion: tls.VersionTLS12, /* TODO: TLSv1.3 */\n")
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            self.assertIn(
+                ("tls-protocols", "app.go", 1),
+                {(f["rule"], f["file"], f["line"]) for f in findings},
+            )
+
+    def test_inline_block_comment_pq_todo_does_not_downgrade_tls_groups(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "nginx.conf"), "w", encoding="utf-8") as fh:
+                fh.write("ssl_ecdh_curve X25519:prime256v1; /* TODO: ML-KEM */\n")
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            rules = {(f["rule"], f["file"], f["line"]) for f in findings}
+            self.assertIn(("tls-groups", "nginx.conf", 1), rules)
+            self.assertNotIn(("tls-groups-pq", "nginx.conf", 1), rules)
+
+    def test_tls13_min_version_has_no_tls_protocols_finding(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.go"), "w", encoding="utf-8") as fh:
+                fh.write("MinVersion: tls.VersionTLS13\n")
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            self.assertEqual([f for f in findings if f["rule"] == "tls-protocols"], [])
+
     def test_full_markdown_backtick_snippet_uses_longer_fence(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "bt.js"), "w", encoding="utf-8") as fh:
