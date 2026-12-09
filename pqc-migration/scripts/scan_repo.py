@@ -25,11 +25,11 @@ from collections import defaultdict
 SKIP_DIRS = {
     ".git", "node_modules", "venv", ".venv", "env", "dist", "build", "vendor",
     "__pycache__", ".idea", ".gradle", "target", ".next", ".tox", "site-packages",
-    "Pods", ".dart_tool", ".terraform",
+    "Pods", ".dart_tool", ".terraform", ".pytest_cache", ".mypy_cache", ".ruff_cache",
 }
 SKIP_FILES = {
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock",
-    "go.sum", "Cargo.lock", "composer.lock", "Gemfile.lock",
+    "go.sum", "Cargo.lock", "composer.lock", "Gemfile.lock", "uv.lock",
 }
 MAX_BYTES = 1_000_000
 MAX_LINE_LEN = 2000

@@ -168,6 +168,35 @@ def main():
               "SUPERSECRET" not in summary)
         check("node_modules skipped", not any("node_modules" in f["file"] for f in findings))
 
+    # ---- tooling caches and uv.lock skipped ----
+    with tempfile.TemporaryDirectory() as cache_td:
+        trigger = (
+            "from cryptography.hazmat.primitives.asymmetric import rsa\n"
+            "rsa.generate_private_key(65537, 2048)\n"
+        )
+        for rel in (
+            os.path.join(".pytest_cache", "cached.py"),
+            os.path.join(".mypy_cache", "cached.py"),
+            os.path.join(".ruff_cache", "cached.py"),
+            "uv.lock",
+            os.path.join("src", "app.py"),
+        ):
+            path = os.path.join(cache_td, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(trigger)
+        cache_findings, _ = scan_repo.scan(cache_td, [])
+        cache_files = [f["file"].replace("\\", "/") for f in cache_findings]
+        check(
+            "tooling caches (.pytest_cache, .mypy_cache, .ruff_cache) and uv.lock skipped",
+            not any(
+                skip in fp
+                for fp in cache_files
+                for skip in (".pytest_cache", ".mypy_cache", ".ruff_cache", "uv.lock")
+            ) and any(fp == "src/app.py" for fp in cache_files),
+            str(cache_files),
+        )
+
     # ---- symlink outside scan root check ----
     with tempfile.TemporaryDirectory() as outer_td:
         outside_file = os.path.join(outer_td, "outside_secret.py")
