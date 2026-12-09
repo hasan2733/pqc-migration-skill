@@ -6,6 +6,7 @@ Heuristic, regex-based, stdlib only. Findings are LEADS for review, not proof.
 Usage:
     python scan_repo.py <repo_path> [--json] [--full] [--max-per-rule N]
                         [--fail-on LEVEL] [--exclude GLOB ...]
+                        [--ignore-file PATH]
 
 Severity reflects "harvest now, decrypt later" (HNDL) risk:
     HIGH   - key exchange / encryption: recorded traffic or data can be broken later
@@ -24,31 +25,32 @@ from collections import defaultdict
 SKIP_DIRS = {
     ".git", "node_modules", "venv", ".venv", "env", "dist", "build", "vendor",
     "__pycache__", ".idea", ".gradle", "target", ".next", ".tox", "site-packages",
-    "Pods", ".dart_tool", ".terraform",
+    "Pods", ".dart_tool", ".terraform", ".pytest_cache", ".mypy_cache", ".ruff_cache",
 }
 SKIP_FILES = {
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock",
-    "go.sum", "Cargo.lock", "composer.lock", "Gemfile.lock",
+    "go.sum", "Cargo.lock", "composer.lock", "Gemfile.lock", "uv.lock",
 }
 MAX_BYTES = 1_000_000
 MAX_LINE_LEN = 2000
 SEV_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "INFO": 3}
 
-MANIFESTS = ["package.json", "requirements*.txt", "pyproject.toml", "go.mod", "pom.xml",
-             "build.gradle*", "Cargo.toml", "Gemfile", "composer.json", "*.csproj"]
+MANIFESTS = ["package.json", "requirements*.txt", "pyproject.toml", "Pipfile",
+             "go.mod", "pom.xml", "build.gradle*", "Cargo.toml", "Gemfile",
+             "composer.json", "*.csproj", "Directory.Packages.props"]
 DOCKER_FILES = ["Dockerfile*", "docker-compose*.yml", "docker-compose*.yaml"]
 
 # (id, category, severity, regex, note, optional filename globs)
 RULES = [
     # ---- Key exchange (HNDL: highest priority) ----
     ("kex-ecdh", "key-exchange", "HIGH",
-     r"\b(createECDH|createDiffieHellman|ECDH|X25519|x25519|dh\.generate_parameters|KeyAgreement\.getInstance)\b",
+     r"\b(createECDH|createDiffieHellman|ECDH|ECDiffieHellman|X25519|x25519|dh\.generate_parameters|KeyAgreement\.getInstance)\b",
      "Classical key agreement. Use a hybrid (X25519MLKEM768) or ML-KEM instead.", None),
     ("tls-groups", "key-exchange", "HIGH",
      r"(ssl_ecdh_curve|ssl_conf_command\s+Groups|SSLOpenSSLConfCmd\s+Groups|ecdhCurve|ecdh_curves|CurvePreferences|supported_groups|\bcurves\s+[A-Za-z0-9:_-]+)",
      "TLS group/curve config. Make sure X25519MLKEM768 is listed first (needs TLS 1.3 + OpenSSL 3.5+/BoringSSL/Go 1.24+).", None),
     ("tls-protocols", "key-exchange", "HIGH",
-     r"(ssl_protocols[^;\n]*|(min_?version|MinVersion|tls_minimum_protocol_version|minProtocolVersion|ssl-min-ver)[^\n]*TLS[^\n]*|ssl_min_version[^\n]*|nginx\.ingress\.kubernetes\.io/ssl-protocols[^\n]*|protocols\s+tls1\.[012]\b|TLSv1\.[012]\b|TLSv1_[012]\b|TLSv1\.2\b)",
+     r"(ssl_protocols[^;\n]*|(min_?version|MinVersion|tls_minimum_protocol_version|minProtocolVersion|ssl-min-ver)[^\n]*TLS[^\n]*|MaxVersion\s*[:=]\s*[^\n]*(?:VersionTLS1[012]\b|TLSv?1[._][012]\b|Tls1[012]\b|TLS1_[012]\b)|ssl_min_version[^\n]*|nginx\.ingress\.kubernetes\.io/ssl-protocols[^\n]*|protocols\s+tls1\.[012]\b|TLSv1\.[012]\b|TLSv1_[012]\b|TLSv1\.2\b)",
      "TLS version config without TLS 1.3. Hybrid PQ key exchange only works on TLS 1.3: enable it.", None),
 
     ("tls-policy", "key-exchange", "LOW",
@@ -56,7 +58,7 @@ RULES = [
      "Managed or proxy TLS policy. Check whether a post-quantum policy / TLS 1.3 hybrid group is enabled.", None),
 
     ("old-runtime", "key-exchange", "LOW",
-     r"^\s*FROM\s+(?:node:(?:1[0-9]|20)\b|python:(?:2\.|3\.(?:[6-9]|10|11)\b))",
+     r"^\s*FROM\s+(?:--platform=\S+\s+)?(?:node:(?:[6-9]|1[0-9]|20)\b|python:(?:2\.|3\.(?:[6-9]|10|11)\b)|golang:1\.(?:[0-9]|1[0-9]|2[0-3])\b)",
      "Older container base image likely ships OpenSSL < 3.5 (no ML-KEM TLS). Pin a runtime with OpenSSL 3.5+.", DOCKER_FILES),
 
     # ---- Encryption with asymmetric keys (HNDL) ----
@@ -69,10 +71,10 @@ RULES = [
 
     # ---- Key generation (RSA / ECC) ----
     ("rsa-keygen", "key-generation", "MEDIUM",
-     r"(rsa\.generate_private_key|RSA\.generate|rsa\.GenerateKey|generateKeyPair(Sync)?\(\s*[\"']rsa|KeyPairGenerator\.getInstance\(\s*[\"']RSA|openssl\s+genrsa|-newkey\s+rsa|rsa:\d{3,4}|ssh-keygen[^\n]*-t\s+rsa|NodeRSA|node-rsa|RSA_generate_key|RSACryptoServiceProvider|RSA\.Create|openssl_pkey_new|OpenSSL::PKey::RSA|RsaPrivateKey::new|RsaKeyPairGenerator)",
+     r"(rsa\.generate_private_key|RSA\.generate|rsa\.GenerateKey|generateKeyPair(Sync)?\(\s*[\"']rsa|KeyPairGenerator\.getInstance\(\s*[\"']RSA|openssl\s+genrsa|openssl\s+genpkey[^\n]*?-algorithm\s+RSA\b|-newkey\s+rsa|rsa:\d{3,4}|ssh-keygen[^\n]*-t\s+rsa|NodeRSA|node-rsa|RSA_generate_key|RSACryptoServiceProvider|RSA\.Create|openssl_pkey_new|OpenSSL::PKey::RSA|RsaPrivateKey::new|RsaKeyPairGenerator)",
      "RSA key generation. Inventory what the key protects and plan a PQ replacement (see references).", None),
     ("ecc-keygen", "key-generation", "MEDIUM",
-     r"(ec\.generate_private_key|ecdsa\.GenerateKey|elliptic\.P(256|384|521)|KeyPairGenerator\.getInstance\(\s*[\"']EC|ed25519\.GenerateKey|Ed25519PrivateKey|generateKeyPair(Sync)?\(\s*[\"'](ec|ed25519)|openssl\s+ecparam|ECDsa\.Create|ECDiffieHellman|p256::|p384::|SigningKey::random|ssh-keygen[^\n]*-t\s+(ecdsa|ed25519))",
+     r"(ec\.generate_private_key|ecdsa\.GenerateKey|elliptic\.P(256|384|521)|KeyPairGenerator\.getInstance\(\s*[\"']EC|ed25519\.GenerateKey|Ed25519PrivateKey|generateKeyPair(Sync)?\(\s*[\"'](ec|ed25519)|openssl\s+ecparam|openssl\s+genpkey[^\n]*?-algorithm\s+(?:EC|ED25519|X25519)\b|ECDsa\.Create|p256::|p384::|SigningKey::random|ssh-keygen[^\n]*-t\s+(ecdsa|ed25519))",
      "Elliptic-curve keys are also broken by Shor's algorithm. Treat like RSA.", None),
 
     # ---- Signatures ----
@@ -83,7 +85,7 @@ RULES = [
      r"(SignPKCS1v15|SignPSS|SHA\d+withRSA|SHA\d+withECDSA|createSign\(|createVerify\(|RSA_sign|rsa\.sign|rsa\.verify|ssh-rsa|ecdsa-sha2)",
      "Classical signing/verification. Long-lived signatures (code, firmware, documents) are higher priority.", None),
     ("codesign", "signature", "MEDIUM",
-     r"(gpg\s+--sign|cosign\s+sign|signtool|jarsigner|codesign\s|minisign|openssl\s+dgst\s+-sign)",
+     r"(gpg\s+(?:--(?:sign|detach-sign|clearsign)|-s\b)|cosign\s+sign|signtool|jarsigner|codesign\s|minisign|openssl\s+dgst\s+-sign)",
      "Code/artifact signing. Long-lived: plan ML-DSA / SLH-DSA (or hybrid) as tooling matures.", None),
 
     # ---- Key / cert material ----
@@ -109,8 +111,23 @@ COMMENT_LINE = re.compile(r"^\s*(?:#|//|/\*|\*|<!--|;)")
 INLINE_COMMENT = re.compile(r"(?:^|\s)(?:#|//).*$")
 DOC_EXTS = (".md", ".rst", ".txt", ".1", ".ronn", ".html", ".adoc")
 
-COMPILED = [(i, c, s, re.compile(p, re.IGNORECASE if i in {"tls-protocols", "old-runtime"} else 0), n, g)
+COMPILED = [(i, c, s, re.compile(p, re.IGNORECASE if i in {"tls-protocols", "old-runtime", "pqc-present"} else 0), n, g)
             for i, c, s, p, n, g in RULES]
+
+_SECRET_PATTERNS = [
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer [REDACTED]"),
+    (re.compile(r"(?i)\b(pass(?:phrase|out)?\s*[:=]\s*)\S+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(\b[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|AUTH_KEY)\b\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|\S+)"), r"\1[REDACTED]"),
+    (re.compile(r"(-----BEGIN (?:RSA |EC |DSA |ENCRYPTED |OPENSSH )?PRIVATE KEY-----).*"), r"\1 [content hidden]"),
+    (re.compile(r"(ssh-(?:rsa|ed25519)|ecdsa-sha2-nistp\d+)\s+AAAA\S+"), r"\1 [content hidden]"),
+]
+
+
+def redact_secrets(text: str) -> str:
+    """Redact common credentials and inline private-key material from a snippet."""
+    for rx, repl in _SECRET_PATTERNS:
+        text = rx.sub(repl, text)
+    return text
 
 
 def is_binary(chunk: bytes) -> bool:
@@ -220,7 +237,15 @@ def classify_path(rel: str) -> str:
     return "src"
 
 
+def _strip_dot_slash(pattern):
+    """Drop leading ``./`` (and ``.\\`` on Windows) so ``--exclude ./a.py`` matches ``a.py``."""
+    while pattern.startswith(("./", ".\\")):
+        pattern = pattern[2:]
+    return pattern
+
+
 def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=None):
+    excludes = [_strip_dot_slash(g) for g in excludes]
     gi_patterns = load_gitignore(root)
     pqcignore_rules = pqcignore_rules or []
     root_real = os.path.realpath(root)
@@ -321,7 +346,7 @@ def scan(root, excludes, pqcignore_rules=None, pqcignore_hits=None, long_line_sk
                     else:
                         confidence = "medium"
 
-                    snippet = line.strip()
+                    snippet = redact_secrets(line.strip())
                     if cur_rid == "key-files":
                         snippet = snippet[:30] + " [content hidden]"
 
@@ -427,6 +452,14 @@ def render_summary(findings, files_scanned, pqcignore_hits=None, is_repo_local=F
     return "\n".join(out)
 
 
+def inline_code(text):
+    """Wrap text in a Markdown code span that survives backticks in the text."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def render_markdown(findings, files_scanned, max_per_rule, pqcignore_hits=None, is_repo_local=False, long_line_skips=None):
     by_rule = defaultdict(list)
     for f in findings:
@@ -450,13 +483,14 @@ def render_markdown(findings, files_scanned, max_per_rule, pqcignore_hits=None, 
         out.append(f"## [{first['severity']}] {rid} ({first['category']}): {len(items)} file(s)")
         out.append(f"_{first['note']}_")
         out.append("")
-        for it in items[:max_per_rule]:
+        shown = items if max_per_rule is None else items[:max_per_rule]
+        for it in shown:
             lines_list = it.get("lines") or [it["line"]]
             loc = f"{it['file']}:{','.join(str(x) for x in lines_list)}"
             cnt = f" (x{it['count']})" if it.get("count", 1) > 1 else ""
-            out.append(f"- `{loc}` [{it['confidence']}/{it['path_type']}]{cnt}: `{it['snippet']}`")
-        if len(items) > max_per_rule:
-            out.append(f"- ... and {len(items) - max_per_rule} more (use --json for all)")
+            out.append(f"- `{loc}` [{it['confidence']}/{it['path_type']}]{cnt}: {inline_code(it['snippet'])}")
+        if max_per_rule is not None and len(items) > max_per_rule:
+            out.append(f"- ... and {len(items) - max_per_rule} more (use --full or --json for all)")
         out.append("")
     ignored = summarize_pqcignore(pqcignore_hits)
     if ignored or is_repo_local:
@@ -486,14 +520,21 @@ def main():
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("repo", help="path to repository root")
-    ap.add_argument("--json", action="store_true", help="output JSON instead of markdown")
-    ap.add_argument("--full", action="store_true", help="show full per-rule file list in markdown")
-    ap.add_argument("--max-per-rule", type=int, default=8, help="hits shown per rule in --full markdown")
+    output_mode = ap.add_mutually_exclusive_group()
+    output_mode.add_argument("--json", action="store_true", help="output JSON instead of markdown")
+    output_mode.add_argument("--full", action="store_true", help="show full per-rule file list in markdown")
+    ap.add_argument("--max-per-rule", type=int, default=None,
+                    help="cap hits shown per rule in --full markdown (default: unlimited)")
     ap.add_argument("--exclude", action="append", default=[], help="glob to skip (repeatable)")
     ap.add_argument("--ignore-file", help="path to .pqcignore file (default: <repo>/.pqcignore)")
     ap.add_argument("--fail-on", choices=["HIGH", "MEDIUM", "LOW"],
                     help="exit 1 if any finding at or above this severity (for CI)")
     args = ap.parse_args()
+
+    if args.max_per_rule is not None and args.max_per_rule <= 0:
+        ap.error("--max-per-rule must be >= 1")
+    if args.max_per_rule is not None and not args.full:
+        ap.error("--max-per-rule requires --full")
 
     root = os.path.abspath(args.repo)
     if not os.path.isdir(root):
@@ -512,7 +553,7 @@ def main():
     findings.sort(key=lambda f: (SEV_ORDER[f["severity"]], f["rule"], f["file"], f["line"]))
 
     if args.json:
-        payload = {"files_scanned": n, "findings": findings}
+        payload = {"schema_version": 1, "files_scanned": n, "findings": findings}
         if is_repo_local:
             payload["pqcignore_source"] = "repo-local ignore file applied"
         ignored = summarize_pqcignore(pqcignore_hits)
