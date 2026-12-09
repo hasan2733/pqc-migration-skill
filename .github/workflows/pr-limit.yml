@@ -11,10 +11,10 @@ jobs:
   enforce-pr-limit:
     runs-on: ubuntu-latest
     steps:
-      - name: Enforce max 2 open PRs per contributor
+      - name: Enforce max 3 open PRs per contributor
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MAX_OPEN_PRS: "2"
+          MAX_OPEN_PRS: "3"
           EXEMPT_USERS: "sujalmallick"
         run: |
           python3 - <<'PY'
