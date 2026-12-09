@@ -525,6 +525,8 @@ def main():
 
     if args.max_per_rule is not None and args.max_per_rule <= 0:
         ap.error("--max-per-rule must be >= 1")
+    if args.max_per_rule is not None and not args.full:
+        ap.error("--max-per-rule requires --full")
 
     root = os.path.abspath(args.repo)
     if not os.path.isdir(root):
