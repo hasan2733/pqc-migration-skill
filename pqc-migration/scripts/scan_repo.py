@@ -237,7 +237,15 @@ def classify_path(rel: str) -> str:
     return "src"
 
 
+def _strip_dot_slash(pattern):
+    """Drop leading ``./`` (and ``.\\`` on Windows) so ``--exclude ./a.py`` matches ``a.py``."""
+    while pattern.startswith(("./", ".\\")):
+        pattern = pattern[2:]
+    return pattern
+
+
 def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=None):
+    excludes = [_strip_dot_slash(g) for g in excludes]
     gi_patterns = load_gitignore(root)
     pqcignore_rules = pqcignore_rules or []
     root_real = os.path.realpath(root)

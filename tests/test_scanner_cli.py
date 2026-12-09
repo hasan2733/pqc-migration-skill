@@ -45,6 +45,20 @@ class TestScannerCLI(unittest.TestCase):
             r_med_exc = self._run(d, "--exclude", "b.conf", "--fail-on", "MEDIUM")
             self.assertEqual(r_med_exc.returncode, 1)
 
+    def test_exclude_with_leading_dot_slash(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key()\n")
+            r_pos = self._run(d, "--exclude", "./a.py", "--json")
+            self.assertEqual(r_pos.returncode, 0)
+            pos = json.loads(r_pos.stdout)
+            self.assertEqual(pos["files_scanned"], 0)
+            self.assertEqual(pos["findings"], [])
+            r_neg = self._run(d, "--exclude", "./other.py", "--json")
+            neg = json.loads(r_neg.stdout)
+            self.assertEqual(neg["files_scanned"], 1)
+            self.assertEqual({f["file"] for f in neg["findings"]}, {"a.py"})
+
     def test_max_per_rule_invalid_exits_2(self):
         with tempfile.TemporaryDirectory() as d:
             for bad in ("0", "-1"):
