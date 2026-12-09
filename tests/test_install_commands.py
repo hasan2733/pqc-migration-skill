@@ -140,5 +140,23 @@ class TestInstallCommands(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
 
 
+    def test_selftest_passes_in_installed_skill_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            inst = subprocess.run(
+                [sys.executable, INSTALL_SCRIPT, "--agent", "antigravity", "--dest", d],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
+            installed_skill = os.path.join(d, ".agents", "skills", "pqc-migration")
+            installed_selftest = os.path.join(installed_skill, "scripts", "selftest.py")
+            self.assertTrue(os.path.isfile(installed_selftest))
+            res = subprocess.run(
+                [sys.executable, installed_selftest],
+                cwd=installed_skill, capture_output=True, text=True, timeout=55,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("SKIP ", res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
