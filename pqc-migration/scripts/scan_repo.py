@@ -38,7 +38,7 @@ SEV_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "INFO": 3}
 MANIFESTS = ["package.json", "requirements*.txt", "pyproject.toml", "Pipfile",
              "go.mod", "pom.xml", "build.gradle*", "Cargo.toml", "Gemfile",
              "composer.json", "*.csproj", "Directory.Packages.props"]
-DOCKER_FILES = ["Dockerfile*", "docker-compose*.yml", "docker-compose*.yaml"]
+DOCKER_FILES = ["Dockerfile*", "Containerfile*", "docker-compose*.yml", "docker-compose*.yaml"]
 
 # (id, category, severity, regex, note, optional filename globs)
 RULES = [
@@ -71,10 +71,10 @@ RULES = [
 
     # ---- Key generation (RSA / ECC) ----
     ("rsa-keygen", "key-generation", "MEDIUM",
-     r"(rsa\.generate_private_key|RSA\.generate|rsa\.GenerateKey|generateKeyPair(Sync)?\(\s*[\"']rsa|KeyPairGenerator\.getInstance\(\s*[\"']RSA|openssl\s+genrsa|openssl\s+genpkey[^\n]*?-algorithm\s+RSA\b|-newkey\s+rsa|rsa:\d{3,4}|ssh-keygen[^\n]*-t\s+rsa|NodeRSA|node-rsa|RSA_generate_key|RSACryptoServiceProvider|RSA\.Create|openssl_pkey_new|OpenSSL::PKey::RSA|RsaPrivateKey::new|RsaKeyPairGenerator)",
+     r"(rsa\.generate_private_key|RSA\.generate|rsa\.GenerateKey|generateKeyPair(Sync)?\(\s*[\"']rsa|KeyPairGenerator\.getInstance\(\s*[\"']RSA|openssl\s+genrsa|openssl\s+genpkey[^\n]*?-algorithm\s+(?i:RSA)\b|-newkey\s+rsa|rsa:\d{3,4}|ssh-keygen[^\n]*-t\s+rsa|NodeRSA|node-rsa|RSA_generate_key|RSACryptoServiceProvider|RSA\.Create|openssl_pkey_new|OpenSSL::PKey::RSA|RsaPrivateKey::new|RsaKeyPairGenerator)",
      "RSA key generation. Inventory what the key protects and plan a PQ replacement (see references).", None),
     ("ecc-keygen", "key-generation", "MEDIUM",
-     r"(ec\.generate_private_key|ecdsa\.GenerateKey|elliptic\.P(256|384|521)|KeyPairGenerator\.getInstance\(\s*[\"']EC|ed25519\.GenerateKey|Ed25519PrivateKey|generateKeyPair(Sync)?\(\s*[\"'](ec|ed25519)|openssl\s+ecparam|openssl\s+genpkey[^\n]*?-algorithm\s+(?:EC|ED25519|X25519)\b|ECDsa\.Create|p256::|p384::|SigningKey::random|ssh-keygen[^\n]*-t\s+(ecdsa|ed25519))",
+     r"(ec\.generate_private_key|ecdsa\.GenerateKey|elliptic\.P(256|384|521)|KeyPairGenerator\.getInstance\(\s*[\"']EC|ed25519\.GenerateKey|Ed25519PrivateKey|generateKeyPair(Sync)?\(\s*[\"'](ec|ed25519)|openssl\s+ecparam|openssl\s+genpkey[^\n]*?-algorithm\s+(?i:EC|ED25519|X25519)\b|ECDsa\.Create|p256::|p384::|SigningKey::random|ssh-keygen[^\n]*-t\s+(ecdsa|ed25519))",
      "Elliptic-curve keys are also broken by Shor's algorithm. Treat like RSA.", None),
 
     # ---- Signatures ----
@@ -230,7 +230,7 @@ def classify_path(rel: str) -> str:
             or base.startswith(("changelog", "readme", "license", "contributing"))
             or base.endswith(DOC_EXTS)):
         return "docs"
-    if (base.startswith(("dockerfile", "docker-compose", "caddyfile", "haproxy"))
+    if (base.startswith(("dockerfile", "containerfile", "docker-compose", "caddyfile", "haproxy"))
             or any(seg in (".github", ".gitlab", "helm", "k8s", "kubernetes", "terraform", "deploy", "infra", "nginx", "envoy") for seg in parts[:-1])
             or base.endswith((".tf", ".tfvars", ".conf", ".hcl"))):
         return "infra"
