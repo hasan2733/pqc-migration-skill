@@ -1,0 +1,44 @@
+name: Rule request
+description: Request a new scanner rule for a language, library, or config format
+title: "[Rule Request]: "
+labels: ["enhancement", "false-negative"]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language / Ecosystem
+      placeholder: "e.g. Go, Python, Java, Node.js, Rust, .NET, Swift, Terraform, Helm"
+    validations:
+      required: true
+  - type: textarea
+    id: pos_snippet
+    attributes:
+      label: Synthetic Positive Snippet (should match)
+      description: Minimal, sanitized snippet (NEVER paste real keys, tokens, secrets, or proprietary code).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: neg_snippet
+    attributes:
+      label: Synthetic Negative Snippet (should NOT match)
+      description: Minimal, sanitized safe/PQ snippet that must not trigger the rule.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Expected Severity
+      options:
+        - HIGH (key-exchange / encryption)
+        - MEDIUM (signature / keygen)
+        - LOW (policy / runtime)
+        - INFO (key-files / library)
+    validations:
+      required: true
+  - type: input
+    id: docs_link
+    attributes:
+      label: Reference Documentation Link
+      placeholder: "https://..."
