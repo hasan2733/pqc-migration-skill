@@ -217,6 +217,40 @@ class TestScannerCLI(unittest.TestCase):
             self.assertNotIn("drop.pem", files)
             self.assertNotIn("sub/ignored_nested.py", files)
 
+    def test_skips_long_lines_and_binary_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "long.py"), "w", encoding="utf-8") as fh:
+                fh.write("RSA " + ("A" * 2500) + "\n")
+            with open(os.path.join(d, "bin.dat"), "wb") as fh:
+                fh.write(b"\x00\x01\x02RSA.generate(2048)\n")
+            with open(os.path.join(d, "ok.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            data = json.loads(r.stdout)
+            self.assertEqual({f["file"] for f in data["findings"]}, {"ok.py"})
+            self.assertIn("long.py", data["skipped_long_lines"]["files"])
+
+    def test_skips_symlinks_and_loops(self):
+        with tempfile.TemporaryDirectory() as outer:
+            outside = os.path.join(outer, "outside.py")
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            repo = os.path.join(outer, "repo")
+            os.makedirs(repo)
+            try:
+                os.symlink(outside, os.path.join(repo, "escape.py"))
+                os.symlink(repo, os.path.join(repo, "loop_dir"))
+            except OSError:
+                self.skipTest("Symlink creation requires elevated privileges on this OS")
+
+            r = self._run(repo, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            data = json.loads(r.stdout)
+            self.assertEqual(data["files_scanned"], 0)
+            self.assertEqual(data["findings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
