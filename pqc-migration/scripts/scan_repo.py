@@ -134,36 +134,64 @@ def is_binary(chunk: bytes) -> bool:
     return b"\x00" in chunk
 
 
-def load_gitignore(root: str):
-    """Load simple .gitignore patterns from the repository root."""
-    gi = os.path.join(root, ".gitignore")
-    patterns = []
-    if not os.path.isfile(gi):
-        return patterns
+def load_gitignore(directory: str, base_rel: str = ""):
+    """Load .gitignore rules from directory, preserving order and ! negations."""
+    gi = os.path.join(directory, ".gitignore")
+    rules = []
+    if os.path.islink(gi) or not os.path.isfile(gi):
+        return rules
     try:
         with open(gi, encoding="utf-8", errors="replace") as f:
             for raw in f:
                 line = raw.strip()
-                if not line or line.startswith("#") or line.startswith("!"):
+                if not line or line.startswith("#"):
                     continue
-                patterns.append(line.lstrip("/"))
+                negated = line.startswith("!")
+                if negated:
+                    line = line[1:]
+                dir_only = line.endswith("/")
+                if dir_only:
+                    line = line[:-1]
+                anchored = "/" in line
+                pat = line.lstrip("/")
+                if not pat:
+                    continue
+                rules.append((base_rel, negated, dir_only, anchored, pat))
     except OSError:
         pass
-    return patterns
+    return rules
 
 
-def is_gitignored(rel_posix: str, name: str, is_dir: bool, patterns) -> bool:
-    for pat in patterns:
-        clean = pat.rstrip("/")
-        if pat.endswith("/"):
-            if is_dir and (fnmatch.fnmatch(name, clean) or fnmatch.fnmatch(rel_posix, clean)):
-                return True
-            if rel_posix.startswith(clean + "/"):
-                return True
+def _match_gitignore_rule(rel_sub: str, name: str, is_dir: bool, dir_only: bool, anchored: bool, pat: str) -> bool:
+    if dir_only:
+        if is_dir:
+            if anchored:
+                return fnmatch.fnmatch(rel_sub, pat)
+            return fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(rel_sub, pat)
+        if anchored:
+            return rel_sub.startswith(pat + "/")
+        return any(fnmatch.fnmatch(seg, pat) for seg in rel_sub.split("/")[:-1])
+    if pat.startswith("**/"):
+        tail = pat[3:]
+        return fnmatch.fnmatch(rel_sub, tail) or fnmatch.fnmatch(name, tail)
+    if anchored:
+        return fnmatch.fnmatch(rel_sub, pat)
+    return fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(rel_sub, pat)
+
+
+def is_gitignored(rel_posix: str, name: str, is_dir: bool, rules) -> bool:
+    ignored = False
+    for base_rel, negated, dir_only, anchored, pat in rules:
+        if base_rel:
+            prefix = base_rel + "/"
+            if not rel_posix.startswith(prefix):
+                continue
+            rel_sub = rel_posix[len(prefix):]
         else:
-            if fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(rel_posix, pat):
-                return True
-    return False
+            rel_sub = rel_posix
+        if _match_gitignore_rule(rel_sub, name, is_dir, dir_only, anchored, pat):
+            ignored = not negated
+    return ignored
 
 
 def load_pqcignore(root: str, ignore_file=None):
@@ -246,20 +274,28 @@ def _strip_dot_slash(pattern):
 
 def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=None):
     excludes = [_strip_dot_slash(g) for g in excludes]
-    gi_patterns = load_gitignore(root)
+    gi_by_dir = {"": load_gitignore(root, "")}
     pqcignore_rules = pqcignore_rules or []
     root_real = os.path.realpath(root)
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root).replace("\\", "/")
         if rel_dir == ".":
             rel_dir = ""
+        if rel_dir not in gi_by_dir:
+            gi_by_dir[rel_dir] = load_gitignore(dirpath, rel_dir)
+        active_gi = list(gi_by_dir[""])
+        if rel_dir:
+            prefix = ""
+            for part in rel_dir.split("/"):
+                prefix = f"{prefix}/{part}" if prefix else part
+                active_gi.extend(gi_by_dir.get(prefix, ()))
         kept_dirs = []
         for d in dirnames:
             d_path = os.path.join(dirpath, d)
             if d in SKIP_DIRS or os.path.islink(d_path) or os.path.abspath(d_path) == self_dir:
                 continue
             d_rel = f"{rel_dir}/{d}" if rel_dir else d
-            if is_gitignored(d_rel, d, True, gi_patterns):
+            if is_gitignored(d_rel, d, True, active_gi):
                 continue
             kept_dirs.append(d)
         dirnames[:] = kept_dirs
@@ -277,7 +313,7 @@ def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=No
                 continue
             rel = os.path.relpath(path, root)
             rel_posix = rel.replace("\\", "/")
-            if is_gitignored(rel_posix, fn, False, gi_patterns):
+            if is_gitignored(rel_posix, fn, False, active_gi):
                 continue
             matched = match_pqcignore(rel_posix, fn, pqcignore_rules)
             if matched is not None:
