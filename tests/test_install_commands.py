@@ -27,6 +27,37 @@ class TestInstallCommands(unittest.TestCase):
                 self.assertIn(rel, r.stdout)
             self.assertEqual(os.listdir(d), [])
 
+    def test_empty_dest_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            for bad_dest in ("", "   "):
+                r = subprocess.run(
+                    [sys.executable, INSTALL_SCRIPT, "--agent", "claude",
+                     "--dest", bad_dest, "--dry-run"],
+                    capture_output=True, text=True, timeout=30, cwd=d,
+                )
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("error:", r.stderr)
+            self.assertEqual(os.listdir(d), [])
+
+    def test_valid_dest_and_global_still_work(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as fake_home:
+            r_valid = subprocess.run(
+                [sys.executable, INSTALL_SCRIPT, "--agent", "claude",
+                 "--dest", d, "--dry-run"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_valid.returncode, 0, r_valid.stderr)
+
+            env = os.environ.copy()
+            env["HOME"] = fake_home
+            env["USERPROFILE"] = fake_home
+            r_global = subprocess.run(
+                [sys.executable, INSTALL_SCRIPT, "--agent", "claude",
+                 "--global", "--dry-run"],
+                env=env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_global.returncode, 0, r_global.stderr)
+
     def test_force_and_skip_and_temp_home(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as fake_home:
             r1 = subprocess.run(
@@ -107,6 +138,24 @@ class TestInstallCommands(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(r.returncode, 0, r.stderr)
+
+
+    def test_selftest_passes_in_installed_skill_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            inst = subprocess.run(
+                [sys.executable, INSTALL_SCRIPT, "--agent", "antigravity", "--dest", d],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
+            installed_skill = os.path.join(d, ".agents", "skills", "pqc-migration")
+            installed_selftest = os.path.join(installed_skill, "scripts", "selftest.py")
+            self.assertTrue(os.path.isfile(installed_selftest))
+            res = subprocess.run(
+                [sys.executable, installed_selftest],
+                cwd=installed_skill, capture_output=True, text=True, timeout=55,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("SKIP ", res.stdout)
 
 
 if __name__ == "__main__":

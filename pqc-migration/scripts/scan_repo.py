@@ -25,11 +25,11 @@ from collections import defaultdict
 SKIP_DIRS = {
     ".git", "node_modules", "venv", ".venv", "env", "dist", "build", "vendor",
     "__pycache__", ".idea", ".gradle", "target", ".next", ".tox", "site-packages",
-    "Pods", ".dart_tool", ".terraform",
+    "Pods", ".dart_tool", ".terraform", ".pytest_cache", ".mypy_cache", ".ruff_cache",
 }
 SKIP_FILES = {
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock",
-    "go.sum", "Cargo.lock", "composer.lock", "Gemfile.lock",
+    "go.sum", "Cargo.lock", "composer.lock", "Gemfile.lock", "uv.lock",
 }
 MAX_BYTES = 1_000_000
 MAX_LINE_LEN = 2000
@@ -38,7 +38,7 @@ SEV_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "INFO": 3}
 MANIFESTS = ["package.json", "requirements*.txt", "pyproject.toml", "Pipfile",
              "go.mod", "pom.xml", "build.gradle*", "Cargo.toml", "Gemfile",
              "composer.json", "*.csproj", "Directory.Packages.props"]
-DOCKER_FILES = ["Dockerfile*", "docker-compose*.yml", "docker-compose*.yaml"]
+DOCKER_FILES = ["Dockerfile*", "Containerfile*", "docker-compose*.yml", "docker-compose*.yaml"]
 
 # (id, category, severity, regex, note, optional filename globs)
 RULES = [
@@ -50,7 +50,7 @@ RULES = [
      r"(ssl_ecdh_curve|ssl_conf_command\s+Groups|SSLOpenSSLConfCmd\s+Groups|ecdhCurve|ecdh_curves|CurvePreferences|supported_groups|\bcurves\s+[A-Za-z0-9:_-]+)",
      "TLS group/curve config. Make sure X25519MLKEM768 is listed first (needs TLS 1.3 + OpenSSL 3.5+/BoringSSL/Go 1.24+).", None),
     ("tls-protocols", "key-exchange", "HIGH",
-     r"(ssl_protocols[^;\n]*|(min_?version|MinVersion|tls_minimum_protocol_version|minProtocolVersion|ssl-min-ver)[^\n]*TLS[^\n]*|MaxVersion\s*[:=]\s*[^\n]*(?:VersionTLS1[012]\b|TLSv?1[._][012]\b|Tls1[012]\b|TLS1_[012]\b)|ssl_min_version[^\n]*|nginx\.ingress\.kubernetes\.io/ssl-protocols[^\n]*|protocols\s+tls1\.[012]\b|TLSv1\.[012]\b|TLSv1_[012]\b|TLSv1\.2\b)",
+     r"(ssl_protocols[^;\n]*|(min_?version|MinVersion|tls_minimum_protocol_version|minProtocolVersion|ssl-min-ver)[^\n]*TLS[^\n]*|MaxVersion\s*[:=]\s*[^\n]*(?:VersionTLS1[012]\b|TLSv?1[._][012]\b|Tls1[012]\b|TLS1_[012]\b)|ssl_min_version[^\n]*|nginx\.ingress\.kubernetes\.io/ssl-protocols[^\n]*|protocols\s+tls1\.[012]\b|TLSv1\.[012]\b|TLSv1_[012]\b|TLSv1\.2\b|TLS1_(?:[12]_)?VERSION\b)",
      "TLS version config without TLS 1.3. Hybrid PQ key exchange only works on TLS 1.3: enable it.", None),
 
     ("tls-policy", "key-exchange", "LOW",
@@ -58,7 +58,7 @@ RULES = [
      "Managed or proxy TLS policy. Check whether a post-quantum policy / TLS 1.3 hybrid group is enabled.", None),
 
     ("old-runtime", "key-exchange", "LOW",
-     r"^\s*FROM\s+(?:--platform=\S+\s+)?(?:node:(?:1[0-9]|20)\b|python:(?:2\.|3\.(?:[6-9]|10|11)\b)|golang:1\.(?:1[0-9]|2[0-3])\b)",
+     r"^\s*FROM\s+(?:--platform=\S+\s+)?(?:node:(?:[6-9]|1[0-9]|20)\b|python:(?:2\.|3\.(?:[6-9]|10|11)\b)|golang:1\.(?:[0-9]|1[0-9]|2[0-3])\b)",
      "Older container base image likely ships OpenSSL < 3.5 (no ML-KEM TLS). Pin a runtime with OpenSSL 3.5+.", DOCKER_FILES),
 
     # ---- Encryption with asymmetric keys (HNDL) ----
@@ -71,10 +71,10 @@ RULES = [
 
     # ---- Key generation (RSA / ECC) ----
     ("rsa-keygen", "key-generation", "MEDIUM",
-     r"(rsa\.generate_private_key|RSA\.generate|rsa\.GenerateKey|generateKeyPair(Sync)?\(\s*[\"']rsa|KeyPairGenerator\.getInstance\(\s*[\"']RSA|openssl\s+genrsa|openssl\s+genpkey[^\n]*?-algorithm\s+RSA\b|-newkey\s+rsa|rsa:\d{3,4}|ssh-keygen[^\n]*-t\s+rsa|NodeRSA|node-rsa|RSA_generate_key|RSACryptoServiceProvider|RSA\.Create|openssl_pkey_new|OpenSSL::PKey::RSA|RsaPrivateKey::new|RsaKeyPairGenerator)",
+     r"(rsa\.generate_private_key|RSA\.generate|rsa\.GenerateKey|generateKeyPair(Sync)?\(\s*[\"']rsa|KeyPairGenerator\.getInstance\(\s*[\"']RSA|openssl\s+genrsa|openssl\s+genpkey[^\n]*?-algorithm\s+(?i:RSA)\b|-newkey\s+rsa|rsa:\d{3,4}|ssh-keygen[^\n]*-t\s+rsa|NodeRSA|node-rsa|RSA_generate_key|RSACryptoServiceProvider|RSA\.Create|openssl_pkey_new|OpenSSL::PKey::RSA|RsaPrivateKey::new|RsaKeyPairGenerator)",
      "RSA key generation. Inventory what the key protects and plan a PQ replacement (see references).", None),
     ("ecc-keygen", "key-generation", "MEDIUM",
-     r"(ec\.generate_private_key|ecdsa\.GenerateKey|elliptic\.P(256|384|521)|KeyPairGenerator\.getInstance\(\s*[\"']EC|ed25519\.GenerateKey|Ed25519PrivateKey|generateKeyPair(Sync)?\(\s*[\"'](ec|ed25519)|openssl\s+ecparam|openssl\s+genpkey[^\n]*?-algorithm\s+(?:EC|ED25519|X25519)\b|ECDsa\.Create|p256::|p384::|SigningKey::random|ssh-keygen[^\n]*-t\s+(ecdsa|ed25519))",
+     r"(ec\.generate_private_key|ecdsa\.GenerateKey|elliptic\.P(256|384|521)|KeyPairGenerator\.getInstance\(\s*[\"']EC|ed25519\.GenerateKey|Ed25519PrivateKey|generateKeyPair(Sync)?\(\s*[\"'](ec|ed25519)|openssl\s+ecparam|openssl\s+genpkey[^\n]*?-algorithm\s+(?i:EC|ED25519|X25519)\b|ECDsa\.Create|p256::|p384::|SigningKey::random|ssh-keygen[^\n]*-t\s+(ecdsa|ed25519))",
      "Elliptic-curve keys are also broken by Shor's algorithm. Treat like RSA.", None),
 
     # ---- Signatures ----
@@ -108,7 +108,7 @@ PQ_LINE = re.compile(r"ML-?KEM|MLKEM|Kyber", re.IGNORECASE)
 TLS13_LINE = re.compile(r"TLSv?1[._]3|TLS13|\b1\.3\b|tls1\.3", re.IGNORECASE)
 PQ_SUPPRESS = {"kex-ecdh", "tls-groups", "ecc-keygen"}
 COMMENT_LINE = re.compile(r"^\s*(?:#|//|/\*|\*|<!--|;)")
-INLINE_COMMENT = re.compile(r"(?:^|\s)(?:#|//).*$")
+INLINE_COMMENT = re.compile(r"(?:^|\s)(?:#|//).*$|/\*.*?(?:\*/|$)")
 DOC_EXTS = (".md", ".rst", ".txt", ".1", ".ronn", ".html", ".adoc")
 
 COMPILED = [(i, c, s, re.compile(p, re.IGNORECASE if i in {"tls-protocols", "old-runtime", "pqc-present"} else 0), n, g)
@@ -230,7 +230,7 @@ def classify_path(rel: str) -> str:
             or base.startswith(("changelog", "readme", "license", "contributing"))
             or base.endswith(DOC_EXTS)):
         return "docs"
-    if (base.startswith(("dockerfile", "docker-compose", "caddyfile", "haproxy"))
+    if (base.startswith(("dockerfile", "containerfile", "docker-compose", "caddyfile", "haproxy"))
             or any(seg in (".github", ".gitlab", "helm", "k8s", "kubernetes", "terraform", "deploy", "infra", "nginx", "envoy") for seg in parts[:-1])
             or base.endswith((".tf", ".tfvars", ".conf", ".hcl"))):
         return "infra"
@@ -452,6 +452,14 @@ def render_summary(findings, files_scanned, pqcignore_hits=None, is_repo_local=F
     return "\n".join(out)
 
 
+def inline_code(text):
+    """Wrap text in a Markdown code span that survives backticks in the text."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def render_markdown(findings, files_scanned, max_per_rule, pqcignore_hits=None, is_repo_local=False, long_line_skips=None):
     by_rule = defaultdict(list)
     for f in findings:
@@ -480,7 +488,7 @@ def render_markdown(findings, files_scanned, max_per_rule, pqcignore_hits=None, 
             lines_list = it.get("lines") or [it["line"]]
             loc = f"{it['file']}:{','.join(str(x) for x in lines_list)}"
             cnt = f" (x{it['count']})" if it.get("count", 1) > 1 else ""
-            out.append(f"- `{loc}` [{it['confidence']}/{it['path_type']}]{cnt}: `{it['snippet']}`")
+            out.append(f"- `{loc}` [{it['confidence']}/{it['path_type']}]{cnt}: {inline_code(it['snippet'])}")
         if max_per_rule is not None and len(items) > max_per_rule:
             out.append(f"- ... and {len(items) - max_per_rule} more (use --full or --json for all)")
         out.append("")

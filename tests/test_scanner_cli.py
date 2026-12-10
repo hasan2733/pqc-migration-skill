@@ -45,11 +45,50 @@ class TestScannerCLI(unittest.TestCase):
             r_med_exc = self._run(d, "--exclude", "b.conf", "--fail-on", "MEDIUM")
             self.assertEqual(r_med_exc.returncode, 1)
 
+    def test_exclude_with_leading_dot_slash(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key()\n")
+            r_pos = self._run(d, "--exclude", "./a.py", "--json")
+            self.assertEqual(r_pos.returncode, 0)
+            pos = json.loads(r_pos.stdout)
+            self.assertEqual(pos["files_scanned"], 0)
+            self.assertEqual(pos["findings"], [])
+            r_neg = self._run(d, "--exclude", "./other.py", "--json")
+            neg = json.loads(r_neg.stdout)
+            self.assertEqual(neg["files_scanned"], 1)
+            self.assertEqual({f["file"] for f in neg["findings"]}, {"a.py"})
+
     def test_max_per_rule_invalid_exits_2(self):
         with tempfile.TemporaryDirectory() as d:
             for bad in ("0", "-1"):
                 r = self._run(d, "--max-per-rule", bad)
                 self.assertEqual(r.returncode, 2)
+
+    def test_json_and_full_together_exit_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.js"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' });\n")
+
+            r_both = self._run(d, "--json", "--full")
+            self.assertEqual(r_both.returncode, 2)
+            self.assertIn("not allowed with argument", r_both.stderr)
+
+            r_json = self._run(d, "--json")
+            self.assertEqual(r_json.returncode, 0, r_json.stderr)
+
+            r_full = self._run(d, "--full")
+            self.assertEqual(r_full.returncode, 0, r_full.stderr)
+
+    def test_max_per_rule_requires_full(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.js"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' });\n")
+            r_alone = self._run(d, "--max-per-rule", "1")
+            self.assertEqual(r_alone.returncode, 2)
+            self.assertIn("--max-per-rule requires --full", r_alone.stderr)
+            r_full = self._run(d, "--full", "--max-per-rule", "1")
+            self.assertEqual(r_full.returncode, 0)
 
     def test_pqcignore_gitignore_and_ignore_file(self):
         with tempfile.TemporaryDirectory() as d:
@@ -127,6 +166,58 @@ class TestScannerCLI(unittest.TestCase):
             findings = json.loads(r.stdout)["findings"]
             self.assertTrue(any(f["file"] == "Dockerfile" and f["rule"] == "old-runtime" for f in findings))
             self.assertNotIn("ignored.py", {f["file"] for f in findings})
+
+    def test_inline_block_comment_does_not_suppress_tls_protocols(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.go"), "w", encoding="utf-8") as fh:
+                fh.write("MinVersion: tls.VersionTLS12, /* TODO: TLSv1.3 */\n")
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            self.assertIn(
+                ("tls-protocols", "app.go", 1),
+                {(f["rule"], f["file"], f["line"]) for f in findings},
+            )
+
+    def test_inline_block_comment_pq_todo_does_not_downgrade_tls_groups(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "nginx.conf"), "w", encoding="utf-8") as fh:
+                fh.write("ssl_ecdh_curve X25519:prime256v1; /* TODO: ML-KEM */\n")
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            rules = {(f["rule"], f["file"], f["line"]) for f in findings}
+            self.assertIn(("tls-groups", "nginx.conf", 1), rules)
+            self.assertNotIn(("tls-groups-pq", "nginx.conf", 1), rules)
+
+    def test_tls13_min_version_has_no_tls_protocols_finding(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.go"), "w", encoding="utf-8") as fh:
+                fh.write("MinVersion: tls.VersionTLS13\n")
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            self.assertEqual([f for f in findings if f["rule"] == "tls-protocols"], [])
+
+    def test_full_markdown_backtick_snippet_uses_longer_fence(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "bt.js"), "w", encoding="utf-8") as fh:
+                fh.write("const tok = jwt.sign(p, k, { algorithm: `RS256` });\n")
+            r = self._run(d, "--full")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(
+                "``const tok = jwt.sign(p, k, { algorithm: `RS256` });``",
+                r.stdout,
+            )
+
+    def test_full_markdown_plain_snippet_keeps_single_backticks(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.js"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' });\n")
+            r = self._run(d, "--full")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("`jwt.sign(p, k, { algorithm: 'RS256' });`", r.stdout)
+            self.assertNotIn("``jwt.sign", r.stdout)
 
     def test_secret_redaction_in_full_and_json(self):
         with tempfile.TemporaryDirectory() as d:
