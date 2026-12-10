@@ -108,7 +108,7 @@ In chat, keep the default report minimal, modular, and around ~25 lines (fits on
 4. `KEEP FLEXIBLE`: one line each (things to make swappable, not change yet; group related files instead of dropping categories).
 5. `SKIPPED:` one line count and reason (e.g. "41 harmless hits (tests, docs, symmetric crypto).").
 6. `VERIFY`: 1–3 exact commands the user can run to confirm the fix.
-7. `NOT CHECKED:` one line on what the scan could not see (CDN, cloud keys, third-party services).
+7. `NOT CHECKED:` one line on what the scan could not see (external CDN/cloud keys/third-party services plus any skipped files, directories, symlinks, or >2000-char lines reported by `scan_repo.py`).
 
 Rules for this format:
 - Keep long snippets, multi-line diffs, and full server config blocks in `pqc-report-full.md` (and behind `expand`), putting the exact target `file:line`, algorithm/version, `(verify)` marker if unverified, and one-phrase action inline (never add extra lines for `(verify)`). If a term is needed (e.g. "harvest now, decrypt later"), explain it once in a few words.
