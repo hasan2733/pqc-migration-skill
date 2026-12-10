@@ -1,0 +1,4 @@
+[dependencies]
+spring = "1.0"
+string = "1.0"
+ring-buffer = "1.0"

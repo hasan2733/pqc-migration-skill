@@ -49,6 +49,30 @@ class TestRules(unittest.TestCase):
                 else:
                     self.assertNotIn("old-runtime", got, f"--platform FROM wrongly flagged; got {got}")
 
+    def test_crypto_libs_rust_node_and_no_redos(self):
+        import time
+        pos_findings, _ = scan_repo.scan(os.path.join(FIXTURES_DIR, "crypto-libs", "pos"), [])
+        by_file = {f["file"]: f for f in pos_findings if f["rule"] == "crypto-libs"}
+        self.assertEqual(by_file["Cargo.toml"]["lines"], [2, 3, 4, 5, 6])
+        self.assertEqual(by_file["package.json"]["lines"], [3, 4])
+
+        crypto_rx = next(rx for rid, _, _, rx, _, _ in scan_repo.COMPILED if rid == "crypto-libs")
+        for line in ('ring = "0.17"', 'p256 = "0.13"', 'p384 = "0.13"', 'ed25519-dalek = "2.1"',
+                     'jsonwebtoken = "9.3"', '"node-forge": "^1.3.1"'):
+            self.assertIsNotNone(crypto_rx.search(line), f"missed: {line}")
+        for line in ('spring = "1.0"', 'string = "1.0"', 'ring-buffer = "1.0"'):
+            self.assertIsNone(crypto_rx.search(line), f"false positive: {line}")
+
+        long_line = "a" * 1950 + ' = "1.0"'
+        t0 = time.monotonic()
+        crypto_rx.search(long_line)
+        self.assertLess(time.monotonic() - t0, 0.2)
+
+    def test_rsa_sign_skips_public_key_lines(self):
+        neg_findings, _ = scan_repo.scan(os.path.join(FIXTURES_DIR, "rsa-sign", "neg"), [])
+        pub_rules = [f["rule"] for f in neg_findings if f["file"] == "id_rsa.pub"]
+        self.assertEqual(pub_rules, ["key-files"])
+
 
 if __name__ == "__main__":
     unittest.main()
