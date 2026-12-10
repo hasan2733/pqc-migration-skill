@@ -231,6 +231,7 @@ class TestScannerCLI(unittest.TestCase):
             data = json.loads(r.stdout)
             self.assertEqual({f["file"] for f in data["findings"]}, {"ok.py"})
             self.assertIn("long.py", data["skipped_long_lines"]["files"])
+            self.assertEqual(data["skipped"], {"long_lines": 1, "utf16_or_binary": 1})
 
     def test_skips_symlinks_and_loops(self):
         with tempfile.TemporaryDirectory() as outer:
@@ -250,6 +251,38 @@ class TestScannerCLI(unittest.TestCase):
             data = json.loads(r.stdout)
             self.assertEqual(data["files_scanned"], 0)
             self.assertEqual(data["findings"], [])
+            self.assertEqual(data["skipped"], {"symlink": 2})
+
+    def test_reports_oversized_utf16_and_not_checked_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "appsettings.json"), "wb") as fh:
+                fh.write('{"Jwt": {"Alg": "RS256"}}\n'.encode("utf-16"))
+            with open(os.path.join(d, "big.py"), "wb") as fh:
+                fh.write(b"# " + b"x" * (1024 * 1024 + 64) + b"\n")
+
+            r_json = self._run(d, "--json")
+            self.assertEqual(r_json.returncode, 0, r_json.stderr)
+            data = json.loads(r_json.stdout)
+            self.assertEqual({f["file"] for f in data["findings"]}, {"appsettings.json"})
+            self.assertEqual(data["skipped"], {"oversized": 1})
+
+            r_sum = self._run(d)
+            self.assertEqual(r_sum.returncode, 0, r_sum.stderr)
+            self.assertIn("NOT CHECKED: Skipped 1 item(s) (oversized: 1).", r_sum.stdout)
+
+            r_full = self._run(d, "--full")
+            self.assertEqual(r_full.returncode, 0, r_full.stderr)
+            self.assertIn("## Not checked (skipped inputs): 1 item(s)", r_full.stdout)
+
+        with tempfile.TemporaryDirectory() as clean:
+            with open(os.path.join(clean, "ok.py"), "w", encoding="utf-8") as fh:
+                fh.write("print('hello')\n")
+            c_json = self._run(clean, "--json")
+            self.assertEqual(c_json.returncode, 0, c_json.stderr)
+            self.assertNotIn("skipped", json.loads(c_json.stdout))
+            c_sum = self._run(clean)
+            self.assertEqual(c_sum.returncode, 0, c_sum.stderr)
+            self.assertNotIn("NOT CHECKED:", c_sum.stdout)
 
 
 if __name__ == "__main__":

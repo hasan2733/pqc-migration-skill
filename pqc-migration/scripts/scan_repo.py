@@ -272,12 +272,17 @@ def _strip_dot_slash(pattern):
     return pattern
 
 
-def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=None):
+def _record_skip(skipped, reason):
+    if skipped is not None:
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+
+def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=None, skipped=None):
     excludes = [_strip_dot_slash(g) for g in excludes]
     gi_by_dir = {"": load_gitignore(root, "")}
     pqcignore_rules = pqcignore_rules or []
     root_real = os.path.realpath(root)
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=lambda _err: _record_skip(skipped, "permission_error")):
         rel_dir = os.path.relpath(dirpath, root).replace("\\", "/")
         if rel_dir == ".":
             rel_dir = ""
@@ -292,7 +297,10 @@ def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=No
         kept_dirs = []
         for d in dirnames:
             d_path = os.path.join(dirpath, d)
-            if d in SKIP_DIRS or os.path.islink(d_path) or os.path.abspath(d_path) == self_dir:
+            if d in SKIP_DIRS or os.path.abspath(d_path) == self_dir:
+                continue
+            if os.path.islink(d_path):
+                _record_skip(skipped, "symlink")
                 continue
             d_rel = f"{rel_dir}/{d}" if rel_dir else d
             if is_gitignored(d_rel, d, True, active_gi):
@@ -305,11 +313,14 @@ def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=No
                 continue
             path = os.path.join(dirpath, fn)
             if os.path.islink(path):
+                _record_skip(skipped, "symlink")
                 continue
             try:
                 if os.path.commonpath([root_real, os.path.realpath(path)]) != root_real:
+                    _record_skip(skipped, "symlink")
                     continue
             except ValueError:
+                _record_skip(skipped, "symlink")
                 continue
             rel = os.path.relpath(path, root)
             rel_posix = rel.replace("\\", "/")
@@ -324,31 +335,38 @@ def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=No
                 continue
             try:
                 if os.path.getsize(path) > MAX_BYTES:
+                    _record_skip(skipped, "oversized")
                     continue
             except OSError:
+                _record_skip(skipped, "permission_error")
                 continue
             yield path, rel, fn
 
 
-def scan(root, excludes, pqcignore_rules=None, pqcignore_hits=None, long_line_skips=None):
+def scan(root, excludes, pqcignore_rules=None, pqcignore_hits=None, long_line_skips=None, skipped=None):
     self_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     # Dedupe by (rule, file): keep first hit and track occurrence count
     deduped = {}
     files_scanned = 0
-    for path, rel, fn in iter_files(root, excludes, self_dir, pqcignore_rules, pqcignore_hits):
+    for path, rel, fn in iter_files(root, excludes, self_dir, pqcignore_rules, pqcignore_hits, skipped):
         try:
             with open(path, "rb") as f:
                 head = f.read(2048)
-                if is_binary(head):
+                is_utf16_bom = head.startswith((b"\xff\xfe", b"\xfe\xff"))
+                if not is_utf16_bom and is_binary(head):
+                    _record_skip(skipped, "utf16_or_binary")
                     continue
                 f.seek(0)
-                text = f.read().decode("utf-8", errors="replace")
+                raw = f.read()
+                text = raw.decode("utf-16" if is_utf16_bom else "utf-8", errors="replace")
         except OSError:
+            _record_skip(skipped, "permission_error")
             continue
         files_scanned += 1
         path_type = classify_path(rel)
         for lineno, line in enumerate(text.splitlines(), 1):
             if len(line) > MAX_LINE_LEN:
+                _record_skip(skipped, "long_lines")
                 if long_line_skips is not None:
                     long_line_skips.append(rel.replace("\\", "/"))
                 continue
@@ -421,7 +439,7 @@ def summarize_pqcignore(pqcignore_hits):
     return [{"pattern": pat, "reason": reason, "files": sorted(files)} for (pat, reason), files in sorted(grouped.items())]
 
 
-def render_summary(findings, files_scanned, pqcignore_hits=None, is_repo_local=False, long_line_skips=None):
+def render_summary(findings, files_scanned, pqcignore_hits=None, is_repo_local=False, long_line_skips=None, skipped_counts=None):
     """Compact summary grouped by rule and path type (<= 60 lines)."""
     actionable = [f for f in findings if f["confidence"] != "low" and f["severity"] != "INFO"]
     info_high = [f for f in findings if f["confidence"] != "low" and f["severity"] == "INFO"]
@@ -484,6 +502,10 @@ def render_summary(findings, files_scanned, pqcignore_hits=None, is_repo_local=F
         extra = f" (+{len(uniq) - 3} more)" if len(uniq) > 3 else ""
         out += ["", f"Skipped {len(long_line_skips)} line(s) > {MAX_LINE_LEN} chars across {len(uniq)} file(s): {sample}{extra}."]
 
+    if skipped_counts:
+        details = ", ".join(f"{k}: {v}" for k, v in sorted(skipped_counts.items()))
+        out += ["", f"NOT CHECKED: Skipped {sum(skipped_counts.values())} item(s) ({details})."]
+
     out += ["", "_Heuristic scan: review each hit in context before acting._"]
     return "\n".join(out)
 
@@ -496,7 +518,7 @@ def inline_code(text):
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
-def render_markdown(findings, files_scanned, max_per_rule, pqcignore_hits=None, is_repo_local=False, long_line_skips=None):
+def render_markdown(findings, files_scanned, max_per_rule, pqcignore_hits=None, is_repo_local=False, long_line_skips=None, skipped_counts=None):
     by_rule = defaultdict(list)
     for f in findings:
         by_rule[f["rule"]].append(f)
@@ -544,6 +566,11 @@ def render_markdown(findings, files_scanned, max_per_rule, pqcignore_hits=None, 
         if len(uniq) > 10:
             out.append(f"- ... and {len(uniq) - 10} more")
         out.append("")
+    if skipped_counts:
+        out.append(f"## Not checked (skipped inputs): {sum(skipped_counts.values())} item(s)")
+        for reason, count in sorted(skipped_counts.items()):
+            out.append(f"- `{reason}`: {count}")
+        out.append("")
     out.append("_Heuristic scan: review each hit in context before acting._")
     return "\n".join(out)
 
@@ -585,7 +612,8 @@ def main():
 
     pqcignore_hits = []
     long_line_skips = []
-    findings, n = scan(root, args.exclude, pqcignore_rules, pqcignore_hits, long_line_skips)
+    skipped_counts = {}
+    findings, n = scan(root, args.exclude, pqcignore_rules, pqcignore_hits, long_line_skips, skipped_counts)
     findings.sort(key=lambda f: (SEV_ORDER[f["severity"]], f["rule"], f["file"], f["line"]))
 
     if args.json:
@@ -601,11 +629,13 @@ def main():
                 "max_line_len": MAX_LINE_LEN,
                 "files": sorted(set(long_line_skips)),
             }
+        if skipped_counts:
+            payload["skipped"] = dict(sorted(skipped_counts.items()))
         print(json.dumps(payload, indent=2))
     elif args.full:
-        print(render_markdown(findings, n, args.max_per_rule, pqcignore_hits, is_repo_local, long_line_skips))
+        print(render_markdown(findings, n, args.max_per_rule, pqcignore_hits, is_repo_local, long_line_skips, skipped_counts))
     else:
-        print(render_summary(findings, n, pqcignore_hits, is_repo_local, long_line_skips))
+        print(render_summary(findings, n, pqcignore_hits, is_repo_local, long_line_skips, skipped_counts))
 
     if args.fail_on:
         limit = SEV_ORDER[args.fail_on]
