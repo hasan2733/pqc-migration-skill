@@ -72,4 +72,4 @@ Install into a project (or pass `--global` for user home, `--dry-run` to preview
     python scripts/install_commands.py --agent all --dest /path/to/project
     python scripts/install_commands.py --agent codex --global --dry-run
 
-> **Prerequisite for command-only installs:** For every agent except Codex (`--agent codex`, which copies the full skill folder), `install_commands.py` installs **only** the slash-command files. Ensure the `pqc-migration/` skill folder (`SKILL.md`, `scripts/`, `references/`) is also installed in your project or global skills folder (see the table above) so the slash command can locate `SKILL.md` and `scripts/*.py`.
+> **Prerequisite for command-only installs:** For every agent except Codex and Antigravity (`--agent codex` and `--agent antigravity`, which copy the full skill bundle), `install_commands.py` installs **only** the slash-command files. Ensure the `pqc-migration/` skill folder (`SKILL.md`, `scripts/`, `references/`) is also installed in your project or global skills folder (see the table above) so the slash command can locate `SKILL.md` and `scripts/*.py`.

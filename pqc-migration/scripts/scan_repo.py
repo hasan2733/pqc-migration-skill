@@ -90,7 +90,7 @@ RULES = [
 
     # ---- Key / cert material ----
     ("key-files", "key-material", "INFO",
-     r"(-----BEGIN (?:RSA |EC |ENCRYPTED |OPENSSH )?PRIVATE KEY-----|-----BEGIN CERTIFICATE-----|ssh-rsa AAAA|ecdsa-sha2-nistp\d+ AAAA|ssh-ed25519 AAAA)",
+     r"(-----BEGIN (?:RSA |EC |DSA |ENCRYPTED |OPENSSH )?PRIVATE KEY-----|-----BEGIN PGP PRIVATE KEY BLOCK-----|-----BEGIN CERTIFICATE-----|ssh-rsa AAAA|ecdsa-sha2-nistp\d+ AAAA|ssh-ed25519 AAAA)",
      "Key or certificate file in repo. Check algorithm with `openssl x509 -noout -text`. Private keys should not be committed.", None),
 
     # ---- Libraries ----
@@ -118,7 +118,7 @@ _SECRET_PATTERNS = [
     (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer [REDACTED]"),
     (re.compile(r"(?i)\b(pass(?:phrase|out)?\s*[:=]\s*)\S+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(\b[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|AUTH_KEY)\b\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|\S+)"), r"\1[REDACTED]"),
-    (re.compile(r"(-----BEGIN (?:RSA |EC |DSA |ENCRYPTED |OPENSSH )?PRIVATE KEY-----).*"), r"\1 [content hidden]"),
+    (re.compile(r"(-----BEGIN (?:RSA |EC |DSA |ENCRYPTED |OPENSSH )?PRIVATE KEY-----|-----BEGIN PGP PRIVATE KEY BLOCK-----).*"), r"\1 [content hidden]"),
     (re.compile(r"(ssh-(?:rsa|ed25519)|ecdsa-sha2-nistp\d+)\s+AAAA\S+"), r"\1 [content hidden]"),
 ]
 

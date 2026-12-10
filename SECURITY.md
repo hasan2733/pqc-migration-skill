@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in `pqc-migration` scripts (`scan_repo.py`, `check_tls.py`, `install_commands.py`, `selftest.py`) or command templates, **please report it privately** instead of opening a public GitHub issue.
+If you discover a security vulnerability in `pqc-migration` scripts (`scan_repo.py`, `check_tls.py`, `install_commands.py`, `selftest.py`), in repository tools (`tools/check.py`, `tools/install_hooks.py`), or in command templates, **please report it privately** instead of opening a public GitHub issue.
 
 - **GitHub**: Open a private Security Advisory on the repository (**Security → Advisories → Report a vulnerability**).
 
