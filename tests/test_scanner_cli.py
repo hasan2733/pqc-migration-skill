@@ -322,6 +322,28 @@ class TestScannerCLI(unittest.TestCase):
             self.assertEqual(c_sum.returncode, 0, c_sum.stderr)
             self.assertNotIn("NOT CHECKED:", c_sum.stdout)
 
+    def test_classify_path_test_file_conventions(self):
+        with tempfile.TemporaryDirectory() as d:
+            test_files = [
+                "auth_test.py",
+                "Button.test.tsx",
+                "Button.spec.tsx",
+                "AuthTest.java",
+                "CryptoTests.cs",
+            ]
+            for fn in test_files:
+                with open(os.path.join(d, fn), "w", encoding="utf-8") as fh:
+                    fh.write("RS256\n")
+            with open(os.path.join(d, "contest.java"), "w", encoding="utf-8") as fh:
+                fh.write("RS256\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            by_file = {f["file"]: f["path_type"] for f in json.loads(r.stdout)["findings"]}
+            for fn in test_files:
+                self.assertEqual(by_file[fn], "tests", fn)
+            self.assertEqual(by_file["contest.java"], "src")
+
 
 if __name__ == "__main__":
     unittest.main()
