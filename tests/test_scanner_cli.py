@@ -234,6 +234,101 @@ class TestScannerCLI(unittest.TestCase):
                     self.assertNotIn(secret, r.stdout)
                 self.assertIn("[REDACTED]", r.stdout)
 
+    def test_gitignore_negation_and_nested_gitignore(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "sub"), exist_ok=True)
+            os.makedirs(os.path.join(d, "other"), exist_ok=True)
+            with open(os.path.join(d, ".gitignore"), "w", encoding="utf-8") as fh:
+                fh.write("*.pem\n!keep.pem\n")
+            with open(os.path.join(d, "keep.pem"), "w", encoding="utf-8") as fh:
+                fh.write("-----BEGIN RSA PRIVATE KEY-----\n")
+            with open(os.path.join(d, "drop.pem"), "w", encoding="utf-8") as fh:
+                fh.write("-----BEGIN RSA PRIVATE KEY-----\n")
+            with open(os.path.join(d, "sub", ".gitignore"), "w", encoding="utf-8") as fh:
+                fh.write("ignored_nested.py\n!sub_keep.pem\n")
+            with open(os.path.join(d, "sub", "ignored_nested.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key()\n")
+            with open(os.path.join(d, "sub", "sub_keep.pem"), "w", encoding="utf-8") as fh:
+                fh.write("-----BEGIN RSA PRIVATE KEY-----\n")
+            with open(os.path.join(d, "other", "ignored_nested.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key()\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            files = {f["file"] for f in json.loads(r.stdout)["findings"]}
+            self.assertIn("keep.pem", files)
+            self.assertIn("sub/sub_keep.pem", files)
+            self.assertIn("other/ignored_nested.py", files)
+            self.assertNotIn("drop.pem", files)
+            self.assertNotIn("sub/ignored_nested.py", files)
+
+    def test_skips_long_lines_and_binary_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "long.py"), "w", encoding="utf-8") as fh:
+                fh.write("RSA " + ("A" * 2500) + "\n")
+            with open(os.path.join(d, "bin.dat"), "wb") as fh:
+                fh.write(b"\x00\x01\x02RSA.generate(2048)\n")
+            with open(os.path.join(d, "ok.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            data = json.loads(r.stdout)
+            self.assertEqual({f["file"] for f in data["findings"]}, {"ok.py"})
+            self.assertIn("long.py", data["skipped_long_lines"]["files"])
+            self.assertEqual(data["skipped"], {"long_lines": 1, "utf16_or_binary": 1})
+
+    def test_skips_symlinks_and_loops(self):
+        with tempfile.TemporaryDirectory() as outer:
+            outside = os.path.join(outer, "outside.py")
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            repo = os.path.join(outer, "repo")
+            os.makedirs(repo)
+            try:
+                os.symlink(outside, os.path.join(repo, "escape.py"))
+                os.symlink(repo, os.path.join(repo, "loop_dir"))
+            except OSError:
+                self.skipTest("Symlink creation requires elevated privileges on this OS")
+
+            r = self._run(repo, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            data = json.loads(r.stdout)
+            self.assertEqual(data["files_scanned"], 0)
+            self.assertEqual(data["findings"], [])
+            self.assertEqual(data["skipped"], {"symlink": 2})
+
+    def test_reports_oversized_utf16_and_not_checked_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "appsettings.json"), "wb") as fh:
+                fh.write('{"Jwt": {"Alg": "RS256"}}\n'.encode("utf-16"))
+            with open(os.path.join(d, "big.py"), "wb") as fh:
+                fh.write(b"# " + b"x" * (1024 * 1024 + 64) + b"\n")
+
+            r_json = self._run(d, "--json")
+            self.assertEqual(r_json.returncode, 0, r_json.stderr)
+            data = json.loads(r_json.stdout)
+            self.assertEqual({f["file"] for f in data["findings"]}, {"appsettings.json"})
+            self.assertEqual(data["skipped"], {"oversized": 1})
+
+            r_sum = self._run(d)
+            self.assertEqual(r_sum.returncode, 0, r_sum.stderr)
+            self.assertIn("NOT CHECKED: Skipped 1 item(s) (oversized: 1).", r_sum.stdout)
+
+            r_full = self._run(d, "--full")
+            self.assertEqual(r_full.returncode, 0, r_full.stderr)
+            self.assertIn("## Not checked (skipped inputs): 1 item(s)", r_full.stdout)
+
+        with tempfile.TemporaryDirectory() as clean:
+            with open(os.path.join(clean, "ok.py"), "w", encoding="utf-8") as fh:
+                fh.write("print('hello')\n")
+            c_json = self._run(clean, "--json")
+            self.assertEqual(c_json.returncode, 0, c_json.stderr)
+            self.assertNotIn("skipped", json.loads(c_json.stdout))
+            c_sum = self._run(clean)
+            self.assertEqual(c_sum.returncode, 0, c_sum.stderr)
+            self.assertNotIn("NOT CHECKED:", c_sum.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

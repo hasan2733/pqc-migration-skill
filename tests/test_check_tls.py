@@ -66,10 +66,38 @@ class TestCheckTLS(unittest.TestCase):
         self.assertEqual(check_tls.parse_target("example.com"), ("example.com", 443))
         self.assertEqual(check_tls.parse_target("example.com:8443"), ("example.com", 8443))
         self.assertEqual(check_tls.parse_target("https://example.com:8443/a?b=1"), ("example.com", 8443))
+        self.assertEqual(check_tls.parse_target("127.0.0.1:8443"), ("127.0.0.1", 8443))
         self.assertEqual(check_tls.parse_target("[::1]:8443"), ("::1", 8443))
-        for bad in ("", "example.com:0", "example.com:70000", "example.com:abc", "::1", "-help"):
+        self.assertEqual(check_tls.parse_target("[fe80::1%eth0]:443"), ("fe80::1%eth0", 443))
+        for bad in (
+            "",
+            "example.com:0",
+            "example.com:70000",
+            "example.com:abc",
+            "::1",
+            "-help",
+            "example.com;id",
+            "$(id).example.com",
+            "host|cat.com",
+            "host&id.com",
+            "`id`.example.com",
+        ):
             with self.assertRaises(ValueError):
                 check_tls.parse_target(bad)
+
+    def test_private_target_requires_allow_private(self):
+        for priv in ("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "::1", "fe80::1%eth0", "localhost"):
+            self.assertTrue(check_tls.is_private_target(priv), priv)
+        for pub in ("example.com", "1.1.1.1", "2606:4700:4700::1111"):
+            self.assertFalse(check_tls.is_private_target(pub), pub)
+
+        with mock.patch.object(sys, "argv", ["check_tls.py", "127.0.0.1:8443"]):
+            self.assertEqual(check_tls.main(), 2)
+        with mock.patch.object(sys, "argv", ["check_tls.py", "169.254.169.254"]):
+            self.assertEqual(check_tls.main(), 2)
+        with mock.patch.object(sys, "argv", ["check_tls.py", "127.0.0.1:8443", "--allow-private", "--json"]):
+            with mock.patch.object(check_tls, "check", return_value={"host": "127.0.0.1", "port": 8443, "verdict": "PQ_KEY_EXCHANGE_OK", "notes": []}):
+                self.assertEqual(check_tls.main(), 0)
 
     def test_handshake_connect_target_brackets_ipv6(self):
         def connect_arg(host):

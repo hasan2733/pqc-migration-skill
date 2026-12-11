@@ -10,6 +10,7 @@ Usage:
     python check_tls.py example.com:8443 --json
 """
 import argparse
+import ipaddress
 import json
 import re
 import shutil
@@ -168,6 +169,29 @@ def check(host, port):
     return result
 
 
+_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9])?$")
+_ZONE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def is_private_target(host):
+    """Return True if host is localhost or a private/loopback/link-local IP."""
+    norm = host.lower().rstrip(".")
+    if norm == "localhost" or norm.endswith(".localhost"):
+        return True
+    ip_part = host.split("%", 1)[0]
+    try:
+        addr = ipaddress.ip_address(ip_part)
+    except ValueError:
+        return False
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_reserved
+        or addr.is_unspecified
+    )
+
+
 def parse_target(target):
     """Parse host/URL/IPv6 target into (host, port). Raises ValueError on bad input."""
     raw = target.strip()
@@ -188,6 +212,14 @@ def parse_target(target):
         raise ValueError(f"missing host in target {target!r}")
     if host.startswith("-") or any(ord(c) <= 0x20 or ord(c) == 0x7F or c.isspace() for c in host):
         raise ValueError(f"invalid host in target {target!r}")
+    ip_part, _, zone = host.partition("%")
+    try:
+        ipaddress.ip_address(ip_part)
+        if zone and not _ZONE_ID_RE.match(zone):
+            raise ValueError(f"invalid IPv6 zone ID in target {target!r}")
+    except ValueError:
+        if "%" in host or not _HOSTNAME_RE.match(host):
+            raise ValueError(f"invalid host characters in target {target!r}")
     if port is None:
         port = 443
     if not (1 <= port <= 65535):
@@ -204,6 +236,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target", help="host, host:port, [ipv6]:port, or https://host:port/path")
     ap.add_argument("--json", action="store_true", help="output JSON instead of text")
+    ap.add_argument(
+        "--allow-private",
+        action="store_true",
+        help="allow probing private, loopback, or link-local targets",
+    )
     args = ap.parse_args()
 
     try:
@@ -211,6 +248,15 @@ def main():
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if is_private_target(host):
+        if not args.allow_private:
+            print(
+                f"error: target {host!r} is a private/loopback/link-local address; "
+                "pass --allow-private to probe it",
+                file=sys.stderr,
+            )
+            return 2
+        print(f"warning: probing private/loopback/link-local target {host}:{port}", file=sys.stderr)
     res = check(host, port)
 
     if args.json:
