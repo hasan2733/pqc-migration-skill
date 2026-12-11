@@ -265,6 +265,20 @@ def classify_path(rel: str) -> str:
     return "src"
 
 
+def _in_excluded_dir(rel_posix: str, clean: str) -> bool:
+    """True if a directory named/pathed by `clean` (from a 'dir/' pattern) contains rel_posix.
+
+    Mirrors is_gitignored: a bare name matches a directory component at any depth,
+    a pattern with '/' is anchored to the scan root.
+    """
+    if rel_posix.startswith(clean + "/"):
+        return True
+    dir_parts = rel_posix.split("/")[:-1]
+    if "/" in clean:
+        return False
+    return any(fnmatch.fnmatch(part, clean) for part in dir_parts)
+
+
 def _strip_dot_slash(pattern):
     """Drop leading ``./`` (and ``.\\`` on Windows) so ``--exclude ./a.py`` matches ``a.py``."""
     while pattern.startswith(("./", ".\\")):
@@ -331,7 +345,11 @@ def iter_files(root, excludes, self_dir, pqcignore_rules=None, pqcignore_hits=No
                 if pqcignore_hits is not None:
                     pqcignore_hits.append((rel_posix, matched[0], matched[1]))
                 continue
-            if any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(fn, g) for g in excludes):
+            if any(
+                fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(fn, g)
+                or (g.endswith("/") and _in_excluded_dir(rel_posix, g.rstrip("/")))
+                for g in excludes
+            ):
                 continue
             try:
                 if os.path.getsize(path) > MAX_BYTES:

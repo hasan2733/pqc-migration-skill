@@ -176,6 +176,19 @@ def main():
               "SUPERSECRET" not in summary)
         check("node_modules skipped", not any("node_modules" in f["file"] for f in findings))
 
+    # ---- --exclude trailing-slash directory check ----
+    with tempfile.TemporaryDirectory() as ex_td:
+        for sub in (os.path.join("fixtures"), os.path.join("sub", "fixtures")):
+            os.makedirs(os.path.join(ex_td, sub))
+            with open(os.path.join(ex_td, sub, "a.py"), "w", encoding="utf-8") as f:
+                f.write("jwt.sign(p, k, { algorithm: 'RS256' })\n")
+        with open(os.path.join(ex_td, "keep.py"), "w", encoding="utf-8") as f:
+            f.write("jwt.sign(p, k, { algorithm: 'RS256' })\n")
+        ex_findings, _ = scan_repo.scan(ex_td, ["fixtures/"])
+        ex_files = {f["file"] for f in ex_findings}
+        check("--exclude 'fixtures/' skips the directory at any depth",
+              ex_files == {"keep.py"}, str(sorted(ex_files)))
+
     # ---- tooling caches and uv.lock skipped ----
     with tempfile.TemporaryDirectory() as cache_td:
         trigger = (
@@ -204,7 +217,6 @@ def main():
             ) and any(fp == "src/app.py" for fp in cache_files),
             str(cache_files),
         )
-
     # ---- symlink outside scan root check ----
     with tempfile.TemporaryDirectory() as outer_td:
         outside_file = os.path.join(outer_td, "outside_secret.py")

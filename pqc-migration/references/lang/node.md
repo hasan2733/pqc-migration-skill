@@ -6,5 +6,5 @@
   - *Vulnerable (Plan/Flexible):* `jsonwebtoken` / `jose` `RS*`/`ES*`/`PS*`/`EdDSA` JWS, WebAuthn COSE algorithms, `ssh2` host/user keys.
   - *Safe (Ignore):* `createCipheriv('aes-256-gcm', ...)`, `HS256` JWTs, `createHmac('sha256', ...)`, `bcrypt`/`argon2`/`scrypt`.
 - **Replacements:**
-  - TLS KEX: Node.js linked against OpenSSL 3.5+ (verify Node release/OpenSSL build version) supports `X25519MLKEM768`; remove classical `ecdhCurve` pins and allow TLS 1.3.
+  - TLS KEX: Node.js linked against OpenSSL 3.5+ (last checked: 2026-12-11, source: https://github.com/openssl/openssl/releases/tag/openssl-3.5.0; verify Node release/OpenSSL build version) supports `X25519MLKEM768`; remove classical `ecdhCurve` pins and allow TLS 1.3.
   - App KEM / Signatures (`ML-KEM`, `ML-DSA`, `SLH-DSA`): check `node:crypto` / `liboqs` bindings / `@noble/post-quantum` (verify exact Node version and audited package status).

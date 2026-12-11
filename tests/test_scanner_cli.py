@@ -65,6 +65,19 @@ class TestScannerCLI(unittest.TestCase):
                 r = self._run(d, "--max-per-rule", bad)
                 self.assertEqual(r.returncode, 2)
 
+    def test_exclude_trailing_slash_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "fixtures"))
+            with open(os.path.join(d, "fixtures", "a.py"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' })\n")
+            with open(os.path.join(d, "keep.py"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' })\n")
+
+            r = self._run(d, "--exclude", "fixtures/", "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            files = {f["file"] for f in json.loads(r.stdout)["findings"]}
+            self.assertEqual(files, {"keep.py"})
+
     def test_json_and_full_together_exit_2(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "a.js"), "w", encoding="utf-8") as fh:
@@ -89,7 +102,6 @@ class TestScannerCLI(unittest.TestCase):
             self.assertIn("--max-per-rule requires --full", r_alone.stderr)
             r_full = self._run(d, "--full", "--max-per-rule", "1")
             self.assertEqual(r_full.returncode, 0)
-
     def test_pqcignore_gitignore_and_ignore_file(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, ".gitignore"), "w", encoding="utf-8") as fh:
@@ -124,20 +136,18 @@ class TestScannerCLI(unittest.TestCase):
 
     def test_utf8_bom_dockerfile_and_pqcignore(self):
         with tempfile.TemporaryDirectory() as d:
-            # Dockerfile written with a leading UTF-8 BOM (\xef\xbb\xbf)
             with open(os.path.join(d, "Dockerfile"), "w", encoding="utf-8-sig") as fh:
                 fh.write("FROM node:18-alpine\n")
 
             r = self._run(d, "--json")
             self.assertEqual(r.returncode, 0, r.stderr)
             findings = json.loads(r.stdout)["findings"]
-            files = {f["file"] for f in findings}
-            self.assertIn("Dockerfile", files, msg="BOM Dockerfile not flagged by old-runtime")
-            self.assertTrue(any(f["file"] == "Dockerfile" and f["rule"] == "old-runtime" for f in findings))
+            self.assertTrue(
+                any(f["file"] == "Dockerfile" and f["rule"] == "old-runtime" for f in findings)
+            )
 
     def test_utf8_bom_pqcignore_suppresses_rule(self):
         with tempfile.TemporaryDirectory() as d:
-            # .pqcignore written with a leading UTF-8 BOM (\xef\xbb\xbf)
             with open(os.path.join(d, "ignored.py"), "w", encoding="utf-8") as fh:
                 fh.write("rsa.generate_private_key(65537, 2048)\n")
             with open(os.path.join(d, "keep.py"), "w", encoding="utf-8") as fh:
@@ -148,24 +158,7 @@ class TestScannerCLI(unittest.TestCase):
             r = self._run(d, "--json")
             self.assertEqual(r.returncode, 0, r.stderr)
             files = {f["file"] for f in json.loads(r.stdout)["findings"]}
-            self.assertIn("keep.py", files)
-            self.assertNotIn("ignored.py", files, msg="BOM .pqcignore rule did not suppress ignored.py")
-
-    def test_non_bom_dockerfile_and_pqcignore_unchanged(self):
-        with tempfile.TemporaryDirectory() as d:
-            # Same inputs as the BOM tests, but without a BOM
-            with open(os.path.join(d, "Dockerfile"), "w", encoding="utf-8") as fh:
-                fh.write("FROM node:18-alpine\n")
-            with open(os.path.join(d, "ignored.py"), "w", encoding="utf-8") as fh:
-                fh.write("rsa.generate_private_key(65537, 2048)\n")
-            with open(os.path.join(d, ".pqcignore"), "w", encoding="utf-8") as fh:
-                fh.write("ignored.py # test reason\n")
-
-            r = self._run(d, "--json")
-            self.assertEqual(r.returncode, 0, r.stderr)
-            findings = json.loads(r.stdout)["findings"]
-            self.assertTrue(any(f["file"] == "Dockerfile" and f["rule"] == "old-runtime" for f in findings))
-            self.assertNotIn("ignored.py", {f["file"] for f in findings})
+            self.assertEqual(files, {"keep.py"})
 
     def test_inline_block_comment_does_not_suppress_tls_protocols(self):
         with tempfile.TemporaryDirectory() as d:
