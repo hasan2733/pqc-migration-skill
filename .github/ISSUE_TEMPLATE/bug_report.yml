@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a crash, incorrect CLI behavior, or broken script/template
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe what went wrong and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Command or slash command run, sanitized input/target, and output/error message.
+      placeholder: |
+        1. Command:
+        2. Input/target (redact any sensitive paths or keys):
+        3. Output/error:
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux
+        - Windows
+        - macOS
+        - WSL
+    validations:
+      required: true
+  - type: input
+    id: python_version
+    attributes:
+      label: Python version
+      placeholder: "e.g. 3.12.3"
+    validations:
+      required: true
+  - type: input
+    id: openssl_version
+    attributes:
+      label: OpenSSL version (if TLS check)
+      placeholder: "e.g. OpenSSL 3.5.0"
+  - type: input
+    id: agent
+    attributes:
+      label: Agent / CLI (if applicable)
+      placeholder: "e.g. Claude Code, Codex, Antigravity"

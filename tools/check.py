@@ -370,10 +370,13 @@ def stage_unittest(update_golden=False):
     env = os.environ.copy()
     if update_golden:
         env["PQC_UPDATE_GOLDEN"] = "1"
-    proc = subprocess.run(
-        [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"],
-        cwd=ROOT, env=env, capture_output=True, text=True, timeout=55,
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"],
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "unittest timed out after 120s", []
     combined = proc.stdout + "\n" + proc.stderr
     ran_m = re.search(r"Ran (\d+) tests? in ([\d.]+s)", combined)
     detail = ran_m.group(0) if ran_m else "unittest completed"
@@ -387,10 +390,13 @@ def stage_unittest(update_golden=False):
 
 
 def stage_selftest():
-    proc = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "pqc-migration", "scripts", "selftest.py")],
-        cwd=ROOT, capture_output=True, text=True, timeout=55,
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "pqc-migration", "scripts", "selftest.py")],
+            cwd=ROOT, capture_output=True, text=True, timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "selftest timed out after 120s", []
     lines = proc.stdout.splitlines()
     p_cnt = sum(1 for ln in lines if ln.startswith("PASS "))
     s_cnt = sum(1 for ln in lines if ln.startswith("SKIP "))

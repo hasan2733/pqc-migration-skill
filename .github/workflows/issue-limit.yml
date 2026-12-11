@@ -13,10 +13,10 @@ jobs:
   enforce-limit:
     runs-on: ubuntu-latest
     steps:
-      - name: Enforce max 2 open issues per contributor
+      - name: Enforce max 3 open issues per contributor
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MAX_OPEN_ISSUES: "2"
+          MAX_OPEN_ISSUES: "3"
           EXEMPT_USERS: "sujalmallick"
         run: |
           python3 - <<'PY'

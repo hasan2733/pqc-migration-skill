@@ -65,6 +65,19 @@ class TestScannerCLI(unittest.TestCase):
                 r = self._run(d, "--max-per-rule", bad)
                 self.assertEqual(r.returncode, 2)
 
+    def test_exclude_trailing_slash_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "fixtures"))
+            with open(os.path.join(d, "fixtures", "a.py"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' })\n")
+            with open(os.path.join(d, "keep.py"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' })\n")
+
+            r = self._run(d, "--exclude", "fixtures/", "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            files = {f["file"] for f in json.loads(r.stdout)["findings"]}
+            self.assertEqual(files, {"keep.py"})
+
     def test_json_and_full_together_exit_2(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "a.js"), "w", encoding="utf-8") as fh:
@@ -89,7 +102,6 @@ class TestScannerCLI(unittest.TestCase):
             self.assertIn("--max-per-rule requires --full", r_alone.stderr)
             r_full = self._run(d, "--full", "--max-per-rule", "1")
             self.assertEqual(r_full.returncode, 0)
-
     def test_pqcignore_gitignore_and_ignore_file(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, ".gitignore"), "w", encoding="utf-8") as fh:
@@ -122,6 +134,84 @@ class TestScannerCLI(unittest.TestCase):
             self.assertNotIn("pqcignore_source", ext_data)
             self.assertEqual({f["file"] for f in ext_data["findings"]}, {"skip.py"})
 
+    def test_utf8_bom_dockerfile_and_pqcignore(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "Dockerfile"), "w", encoding="utf-8-sig") as fh:
+                fh.write("FROM node:18-alpine\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            self.assertTrue(
+                any(f["file"] == "Dockerfile" and f["rule"] == "old-runtime" for f in findings)
+            )
+
+    def test_utf8_bom_pqcignore_suppresses_rule(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "ignored.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            with open(os.path.join(d, "keep.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            with open(os.path.join(d, ".pqcignore"), "w", encoding="utf-8-sig") as fh:
+                fh.write("ignored.py # test reason\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            files = {f["file"] for f in json.loads(r.stdout)["findings"]}
+            self.assertEqual(files, {"keep.py"})
+
+    def test_inline_block_comment_does_not_suppress_tls_protocols(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.go"), "w", encoding="utf-8") as fh:
+                fh.write("MinVersion: tls.VersionTLS12, /* TODO: TLSv1.3 */\n")
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            self.assertIn(
+                ("tls-protocols", "app.go", 1),
+                {(f["rule"], f["file"], f["line"]) for f in findings},
+            )
+
+    def test_inline_block_comment_pq_todo_does_not_downgrade_tls_groups(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "nginx.conf"), "w", encoding="utf-8") as fh:
+                fh.write("ssl_ecdh_curve X25519:prime256v1; /* TODO: ML-KEM */\n")
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            rules = {(f["rule"], f["file"], f["line"]) for f in findings}
+            self.assertIn(("tls-groups", "nginx.conf", 1), rules)
+            self.assertNotIn(("tls-groups-pq", "nginx.conf", 1), rules)
+
+    def test_tls13_min_version_has_no_tls_protocols_finding(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.go"), "w", encoding="utf-8") as fh:
+                fh.write("MinVersion: tls.VersionTLS13\n")
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            self.assertEqual([f for f in findings if f["rule"] == "tls-protocols"], [])
+
+    def test_full_markdown_backtick_snippet_uses_longer_fence(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "bt.js"), "w", encoding="utf-8") as fh:
+                fh.write("const tok = jwt.sign(p, k, { algorithm: `RS256` });\n")
+            r = self._run(d, "--full")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(
+                "``const tok = jwt.sign(p, k, { algorithm: `RS256` });``",
+                r.stdout,
+            )
+
+    def test_full_markdown_plain_snippet_keeps_single_backticks(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.js"), "w", encoding="utf-8") as fh:
+                fh.write("jwt.sign(p, k, { algorithm: 'RS256' });\n")
+            r = self._run(d, "--full")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("`jwt.sign(p, k, { algorithm: 'RS256' });`", r.stdout)
+            self.assertNotIn("``jwt.sign", r.stdout)
+
     def test_secret_redaction_in_full_and_json(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "deploy.sh"), "w", encoding="utf-8") as fh:
@@ -136,6 +226,123 @@ class TestScannerCLI(unittest.TestCase):
                 for secret in ("SuperSecretPass123", "sk_live_51AbcDefSecretToken999", "my-super-secret-jwt-key-value"):
                     self.assertNotIn(secret, r.stdout)
                 self.assertIn("[REDACTED]", r.stdout)
+
+    def test_gitignore_negation_and_nested_gitignore(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "sub"), exist_ok=True)
+            os.makedirs(os.path.join(d, "other"), exist_ok=True)
+            with open(os.path.join(d, ".gitignore"), "w", encoding="utf-8") as fh:
+                fh.write("*.pem\n!keep.pem\n")
+            with open(os.path.join(d, "keep.pem"), "w", encoding="utf-8") as fh:
+                fh.write("-----BEGIN RSA PRIVATE KEY-----\n")
+            with open(os.path.join(d, "drop.pem"), "w", encoding="utf-8") as fh:
+                fh.write("-----BEGIN RSA PRIVATE KEY-----\n")
+            with open(os.path.join(d, "sub", ".gitignore"), "w", encoding="utf-8") as fh:
+                fh.write("ignored_nested.py\n!sub_keep.pem\n")
+            with open(os.path.join(d, "sub", "ignored_nested.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key()\n")
+            with open(os.path.join(d, "sub", "sub_keep.pem"), "w", encoding="utf-8") as fh:
+                fh.write("-----BEGIN RSA PRIVATE KEY-----\n")
+            with open(os.path.join(d, "other", "ignored_nested.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key()\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            files = {f["file"] for f in json.loads(r.stdout)["findings"]}
+            self.assertIn("keep.pem", files)
+            self.assertIn("sub/sub_keep.pem", files)
+            self.assertIn("other/ignored_nested.py", files)
+            self.assertNotIn("drop.pem", files)
+            self.assertNotIn("sub/ignored_nested.py", files)
+
+    def test_skips_long_lines_and_binary_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "long.py"), "w", encoding="utf-8") as fh:
+                fh.write("RSA " + ("A" * 2500) + "\n")
+            with open(os.path.join(d, "bin.dat"), "wb") as fh:
+                fh.write(b"\x00\x01\x02RSA.generate(2048)\n")
+            with open(os.path.join(d, "ok.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            data = json.loads(r.stdout)
+            self.assertEqual({f["file"] for f in data["findings"]}, {"ok.py"})
+            self.assertIn("long.py", data["skipped_long_lines"]["files"])
+            self.assertEqual(data["skipped"], {"long_lines": 1, "utf16_or_binary": 1})
+
+    def test_skips_symlinks_and_loops(self):
+        with tempfile.TemporaryDirectory() as outer:
+            outside = os.path.join(outer, "outside.py")
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            repo = os.path.join(outer, "repo")
+            os.makedirs(repo)
+            try:
+                os.symlink(outside, os.path.join(repo, "escape.py"))
+                os.symlink(repo, os.path.join(repo, "loop_dir"))
+            except OSError:
+                self.skipTest("Symlink creation requires elevated privileges on this OS")
+
+            r = self._run(repo, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            data = json.loads(r.stdout)
+            self.assertEqual(data["files_scanned"], 0)
+            self.assertEqual(data["findings"], [])
+            self.assertEqual(data["skipped"], {"symlink": 2})
+
+    def test_reports_oversized_utf16_and_not_checked_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "appsettings.json"), "wb") as fh:
+                fh.write('{"Jwt": {"Alg": "RS256"}}\n'.encode("utf-16"))
+            with open(os.path.join(d, "big.py"), "wb") as fh:
+                fh.write(b"# " + b"x" * (1024 * 1024 + 64) + b"\n")
+
+            r_json = self._run(d, "--json")
+            self.assertEqual(r_json.returncode, 0, r_json.stderr)
+            data = json.loads(r_json.stdout)
+            self.assertEqual({f["file"] for f in data["findings"]}, {"appsettings.json"})
+            self.assertEqual(data["skipped"], {"oversized": 1})
+
+            r_sum = self._run(d)
+            self.assertEqual(r_sum.returncode, 0, r_sum.stderr)
+            self.assertIn("NOT CHECKED: Skipped 1 item(s) (oversized: 1).", r_sum.stdout)
+
+            r_full = self._run(d, "--full")
+            self.assertEqual(r_full.returncode, 0, r_full.stderr)
+            self.assertIn("## Not checked (skipped inputs): 1 item(s)", r_full.stdout)
+
+        with tempfile.TemporaryDirectory() as clean:
+            with open(os.path.join(clean, "ok.py"), "w", encoding="utf-8") as fh:
+                fh.write("print('hello')\n")
+            c_json = self._run(clean, "--json")
+            self.assertEqual(c_json.returncode, 0, c_json.stderr)
+            self.assertNotIn("skipped", json.loads(c_json.stdout))
+            c_sum = self._run(clean)
+            self.assertEqual(c_sum.returncode, 0, c_sum.stderr)
+            self.assertNotIn("NOT CHECKED:", c_sum.stdout)
+
+    def test_classify_path_test_file_conventions(self):
+        with tempfile.TemporaryDirectory() as d:
+            test_files = [
+                "auth_test.py",
+                "Button.test.tsx",
+                "Button.spec.tsx",
+                "AuthTest.java",
+                "CryptoTests.cs",
+            ]
+            for fn in test_files:
+                with open(os.path.join(d, fn), "w", encoding="utf-8") as fh:
+                    fh.write("RS256\n")
+            with open(os.path.join(d, "contest.java"), "w", encoding="utf-8") as fh:
+                fh.write("RS256\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            by_file = {f["file"]: f["path_type"] for f in json.loads(r.stdout)["findings"]}
+            for fn in test_files:
+                self.assertEqual(by_file[fn], "tests", fn)
+            self.assertEqual(by_file["contest.java"], "src")
 
 
 if __name__ == "__main__":
