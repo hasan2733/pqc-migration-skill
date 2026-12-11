@@ -1,10 +1,14 @@
-# Unreleased
+# pqc-migration v0.1.0-beta.3 (Pre-release)
 
-- The command installer now reports a clear error when `--dest` points to an existing file.
-- TLS checker: explain the bracket requirement for bare IPv6 targets before parsing the port; bracketed IPv6 targets remain supported.
-- TLS checker: report connection/DNS failures, timeouts and other inconclusive handshakes as `ERROR` on both local OpenSSL version paths; retain `NO_TLS13` for explicit protocol-version rejections.
-
-# pqc-migration v0.1.0-beta.2 (Pre-release)
+## What's New Since v0.1.0-beta.2
+- **Security & CLI hardening**:
+  - `check_tls.py`: reject shell metacharacters in `parse_target()` (`#94`) and require `--allow-private` for private/loopback/link-local targets (`#96`).
+  - `scan_repo.py`: strip UTF-8 BOM on scanned files, `.gitignore`, and `.pqcignore` (`#79`); support `--exclude` trailing-slash directory globs (`#58`); report skipped files, directories, symlinks, and long lines (`#67`); use longer Markdown code-span fences when snippets contain backticks (`#150`).
+- **Scanner accuracy**:
+  - Support `.gitignore` `!` negations and nested `.gitignore` files (`#89`).
+  - Refine `tls-groups` (`#90`), `rsa-sign` (`#91`), `crypto-libs` (`#92`), `Containerfile` (`#124`), case-insensitive `openssl genpkey -algorithm` (`#112`), OpenSSL C TLS version constants (`#149`), inline `/* ... */` comments (`#147`), and `DSA`/`PGP` private key headers in `key-files` (`#148`).
+- **Quality & contributor experience**:
+  - `tools/check.py` self-tests (`tests/test_check_tool.py`), `120s` test timeout handling, `42` `unittest` cases, `0` docs warnings (`#87`), structured YAML issue forms, and `selftest.py` installed-folder support (`#145`).
 
 **Ships as beta.** Under the 5-point stability rule against rules-only `C` (`n=3` on `pomerium` @ `f0dd3f22` and `traefik-helm` @ `49257540`, blind, interleaved, `gemini-4-hydrogen-medium`, `0` runs `"not run"`), `V1-chat` (the default summary users see in chat) scored **`25/33` (`75.8%`, both Eval 1 and Eval 2) vs `C` `27/33` (`81.8%`, both evaluators)** on in-scope recall (**`-6.1` percentage points**; All-GT `40/48` [`83.3%`] vs `C` `42/48` [`87.5%`], `-4.2` pts). `V1-file` (`pqc-report-full.md`) scored **`26–27/33`** (`78.8–81.8%`) in-scope and **`41–42/48`** (`85.4–87.5%`) All-GT. Because `V1-chat` trails `C` by more than 5 points in-scope, `pqc-migration` remains beta.
 
@@ -16,13 +20,29 @@
 
 ## Release Assets
 - **Claude Code / CLI agents** (`pqc-migration.skill`, `42` files, includes `commands/`, `agents/openai.yaml`, `references/agent-setup.md`, and `references/lang/*.md`):
-  - SHA-256: `1374556aaa8d12117d406d7b5976a1591e32ceba6e4d45632961665872b72315`
-- **Claude.ai web/desktop upload** (`pqc-migration-claude-ai.skill`, `12` files, frontmatter limited to `name`, `description`, `compatibility`, includes `references/lang/*.md`):
-  - SHA-256: `7918c4900757d76619dcd2a9fb47fcbf096b7c863efc7cabf7f7d7f8416db849`
+  - SHA-256: `a321e2a3921a00e4d4e38727f0be1184450293bb2fd2d8bc1b5e2e45db0dc57b`
+- **Claude.ai web/desktop upload** (`pqc-migration-claude-ai.skill`, `14` files, frontmatter limited to `name`, `description`, `compatibility`, includes `references/lang/*.md`):
+  - SHA-256: `60188bf8b672b1f036008e827bcfb54161d54d5147fd2c1f66304ef4a732ef98`
 
 ## Contributors
+Thank you to everyone who contributed to `v0.1.0-beta.3` and earlier beta releases:
 - `@sujalmallick`
-- `@mangeshraut712` (PRs `#23`, `#24`)
+- `@jay23606` (PRs `#107`, `#132`, `#138`, `#142`)
+- `@hasan2733` (PRs `#52`, `#156`, `#158`)
+- `@kartikbhai23` (PRs `#129`, `#130`)
+- `@mangeshraut712` (PRs `#23`, `#24`, `#43`)
+- `@lb1192176991-lab` (PRs `#61`, `#62`, `#63`)
+- `@chenxiaokeng666-prog` (PRs `#117`, `#118`, `#119`)
+- `@muthuganesha567-png` (PR `#136`)
+- `@etolip` (PR `#145`)
+- `@mehmetalikaner` (PR `#155`)
+- `@niyati2912` (PR `#157`)
+- `@Yashas2004` (PR `#173`)
+- `@KiranSinha872` (PR `#54`)
+- `@kruthikh` (PR `#74`)
+- `@ChidanandB16` (PR `#109`)
+- `@DevByPurva` (PR `#134`)
+- `@Shiroe-95` (PR `#137`)
 
 ## Install Paths per Agent
 
