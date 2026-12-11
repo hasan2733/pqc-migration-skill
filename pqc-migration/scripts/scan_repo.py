@@ -36,6 +36,7 @@ MAX_LINE_LEN = 2000
 SEV_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "INFO": 3}
 
 MANIFESTS = ["package.json", "requirements*.txt", "pyproject.toml", "Pipfile",
+             "setup.py", "setup.cfg",
              "go.mod", "pom.xml", "build.gradle*", "Cargo.toml", "Gemfile",
              "composer.json", "*.csproj", "Directory.Packages.props"]
 DOCKER_FILES = ["Dockerfile*", "Containerfile*", "docker-compose*.yml", "docker-compose*.yaml"]
