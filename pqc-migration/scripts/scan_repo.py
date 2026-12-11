@@ -141,7 +141,7 @@ def load_gitignore(directory: str, base_rel: str = ""):
     if os.path.islink(gi) or not os.path.isfile(gi):
         return rules
     try:
-        with open(gi, encoding="utf-8", errors="replace") as f:
+        with open(gi, encoding="utf-8-sig", errors="replace") as f:
             for raw in f:
                 line = raw.strip()
                 if not line or line.startswith("#"):
@@ -205,7 +205,7 @@ def load_pqcignore(root: str, ignore_file=None):
     rules = []
     errors = []
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             for lineno, raw in enumerate(f, 1):
                 line = raw.strip()
                 if not line or line.startswith("#"):
@@ -376,7 +376,7 @@ def scan(root, excludes, pqcignore_rules=None, pqcignore_hits=None, long_line_sk
                     continue
                 f.seek(0)
                 raw = f.read()
-                text = raw.decode("utf-16" if is_utf16_bom else "utf-8", errors="replace")
+                text = raw.decode("utf-16" if is_utf16_bom else "utf-8-sig", errors="replace")
         except OSError:
             _record_skip(skipped, "permission_error")
             continue

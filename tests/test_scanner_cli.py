@@ -134,6 +134,32 @@ class TestScannerCLI(unittest.TestCase):
             self.assertNotIn("pqcignore_source", ext_data)
             self.assertEqual({f["file"] for f in ext_data["findings"]}, {"skip.py"})
 
+    def test_utf8_bom_dockerfile_and_pqcignore(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "Dockerfile"), "w", encoding="utf-8-sig") as fh:
+                fh.write("FROM node:18-alpine\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = json.loads(r.stdout)["findings"]
+            self.assertTrue(
+                any(f["file"] == "Dockerfile" and f["rule"] == "old-runtime" for f in findings)
+            )
+
+    def test_utf8_bom_pqcignore_suppresses_rule(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "ignored.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            with open(os.path.join(d, "keep.py"), "w", encoding="utf-8") as fh:
+                fh.write("rsa.generate_private_key(65537, 2048)\n")
+            with open(os.path.join(d, ".pqcignore"), "w", encoding="utf-8-sig") as fh:
+                fh.write("ignored.py # test reason\n")
+
+            r = self._run(d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            files = {f["file"] for f in json.loads(r.stdout)["findings"]}
+            self.assertEqual(files, {"keep.py"})
+
     def test_inline_block_comment_does_not_suppress_tls_protocols(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "app.go"), "w", encoding="utf-8") as fh:
