@@ -71,7 +71,7 @@ All need TLS 1.3 enabled.
 ## 5. Verification
 
 - Live server: `python scripts/check_tls.py yourdomain.com` (needs local OpenSSL 3.5+ to
-  test the hybrid group).
+  test the hybrid group; last checked: 2026-12-11, source: https://github.com/openssl/openssl/releases/tag/openssl-3.5.0).
 - Handshake by hand (OpenSSL 3.5+):
   `openssl s_client -connect host:443 -tls1_3 -groups X25519MLKEM768 </dev/null`
   and look for `Negotiated TLS1.3 group: X25519MLKEM768`.

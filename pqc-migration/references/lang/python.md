@@ -7,4 +7,4 @@
   - *Safe (Ignore):* `AESGCM`/`Fernet` (with 256-bit key), `HS256`, `hashlib.sha256`/`512`, `hmac`, `argon2`/`bcrypt`/`scrypt`.
 - **Replacements:**
   - TLS KEX: TLS 1.3 `X25519MLKEM768` negotiation depends on the OpenSSL build Python links against (verify `ssl.OPENSSL_VERSION` is 3.5+ and not restricted by `set_ecdh_curve`/`set_ciphers`).
-  - App KEM / Signatures (`ML-KEM`, `ML-DSA`, `SLH-DSA`): `liboqs-python` or `cryptography` (verify OpenSSL 3.5+ / `cryptography` version support for `ML-KEM`/`ML-DSA`/`SLH-DSA` in target env).
+  - App KEM / Signatures (`ML-KEM`, `ML-DSA`, `SLH-DSA`): `liboqs-python` or `cryptography` (last checked: 2026-12-11, source: https://github.com/openssl/openssl/releases/tag/openssl-3.5.0; verify OpenSSL 3.5+ / `cryptography` version support for `ML-KEM`/`ML-DSA`/`SLH-DSA` in target env).
